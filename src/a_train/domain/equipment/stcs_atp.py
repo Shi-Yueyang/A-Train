@@ -13,6 +13,10 @@ A derived row is *blockable*: blocking settles its current derived value into
 the store (the one timing decision in the component) and takes it out of the
 read-time fold, so operator ``train_out_signal`` assertions stick; unblocking
 lets the rule shine through again immediately.
+
+The train-in ``c2_authorized`` bit is mirrored to the cab's switch box as a
+live level every pass (that box input is an authorization *wire*, not a knob;
+manual writes to it hold only behind a ``stcs_atp -> switch_box`` cut).
 """
 
 from __future__ import annotations
@@ -88,6 +92,20 @@ _TURNBACK_ACTIVATION_FEEDBACK = SignalDefinition(
     "turnback_activation_feedback", derive=Invert("turnback_activation")
 )
 _SLEEP = SignalDefinition("sleep_signal", derive=Invert("cab_activation"))
+
+# The CBTC device's "I am in control" wire to the C2 ATP TIU. On a real train
+# the CBTC onboard unit drives it beside the box's CBTC-authorization wire;
+# the bench has no device instance wired to A-Train, so the row follows the
+# CBTC control pair the fitted switch box feeds — arming the box arms this
+# wire, and de-authorizing drops both. The ATP reads it only in the CBTC-level
+# authorization branch (CVC-Noir level_transfer_proc.c:678-689: output low
+# while this is high); the C2-level drop at the latch (:665-676) ignores it,
+# so a derived high can never block the handover. Derived => blockable:
+# operators may block and force the row for standalone tests.
+_CBTC_AUTH_COMMAND = SignalDefinition(
+    "cbtc_authorized_command",
+    derive=Or(("c2_control_state_2_1", "c2_control_state_2_2")),
+)
 
 # Handle-mirror rows are asserted at ingest from the driving system's feedback
 # intent (see ``_apply_handle_feedback``), not derived from STCS's own signal
@@ -351,12 +369,19 @@ class StcsAtpBase:
                         control=DriverControl(brake=0.1),
                     )
                 )
-        if self._train_in_states.get("c2_authorized", False):
+        # The box's c2_authorized input is a wire driven by this component's
+        # authorization output — mirror the live level every pass (asserting
+        # only while high made the drop at a level-transfer latch invisible to
+        # the box; see the CBTC-cannot-become-exclusively-authorized deadlock).
+        if "c2_authorized" in self._train_in_states:
             intents.append(
                 EquipmentIntent(
                     source=self._key,
                     target="switch_box",
-                    control=SwitchBoxControl(cab_id=self._cab_id, c2_authorized=True),
+                    control=SwitchBoxControl(
+                        cab_id=self._cab_id,
+                        c2_authorized=self._train_in_states["c2_authorized"],
+                    ),
                 )
             )
 
@@ -460,7 +485,7 @@ class StcsAtpDuo(StcsAtpBase):
         SignalDefinition("right_door_open_permit_feedback"),
         SignalDefinition("door_state_1"),
         SignalDefinition("door_state_2"),
-        SignalDefinition("cbtc_authorized_command"),
+        _CBTC_AUTH_COMMAND,
         SignalDefinition("c2_control_state_1_1"),
         SignalDefinition("c2_control_state_2_1"),
         SignalDefinition("system_switch_c2"),

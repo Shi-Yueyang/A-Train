@@ -8,6 +8,14 @@ the switch as installed, mutually exclusive hardware state. A cab without a
 fitted box leaves those three rows as free operator-asserted panel signals, and
 a cut ``switch_box_<cab> -> stcs_atp_duo_<cab>`` wire freezes the mirror so the
 operator can drive it again (stale-not-zeroed, architectural.md section 3.7).
+
+Its two authorization inputs follow that hardware split: ``c2_authorized`` is
+the STCS authorization output wire, re-driven by the ATP's ``stcs_atp`` instance
+every pass (manual writes hold only behind a cut
+``stcs_atp_duo_<cab> -> switch_box_<cab>``), while ``cbtc_authorized`` belongs
+to the CBTC-side device (operator assert or the ``/ws/cbtc`` switch-logic
+client). In AUTO the control-state pair follows whichever is *exclusively*
+true, so a level transfer completes only when the C2 side truly releases.
 """
 
 from __future__ import annotations

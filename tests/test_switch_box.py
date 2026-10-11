@@ -218,10 +218,23 @@ async def test_switch_box_has_no_control_state_field() -> None:
         assert "control_state" not in box
 
 
-async def test_authorizations_drive_auto_mode_and_stcs_can_authorize_c2() -> None:
+async def _wire(c, authorized: bool) -> dict:
+    """Drive the ATP authorization output (train-in bit 14) and settle the
+    one-pass lag (intents are collected before delivery, so box-derived rows
+    reflect the level one pass later — a real ATP re-sends every cycle)."""
+    command = {"command": "0" * 14 + ("1" if authorized else "0") + "0" * 2}
+    for _ in range(2):
+        r = await c.post("/api/trains/TRAIN001/equipment/stcs_atp_duo_1", json=command)
+        assert r.status_code == 200
+    return r.json()
+
+
+async def test_c2_authorization_is_an_atp_wire_mirror_not_a_knob() -> None:
     async with running_app([T2]) as c:
         await _manual_start(c)
 
+        # An operator write survives only as far as the wire level agrees:
+        # c2_authorized is the ATP authorization output, re-driven every pass.
         r = await c.post(
             "/api/trains/TRAIN001/equipment/switch_box_1",
             json={"system_switch": "auto", "c2_authorized": True},
@@ -230,7 +243,7 @@ async def test_authorizations_drive_auto_mode_and_stcs_can_authorize_c2() -> Non
         assert _state(r.json(), "switch_box_1") == {
             "cab_id": 1,
             "position": "auto",
-            "c2_authorized": True,
+            "c2_authorized": False,  # wire is low; the arm does not stick
             "cbtc_authorized": False,
         }
         assert _switch_bits(r.json()) == {
@@ -239,23 +252,76 @@ async def test_authorizations_drive_auto_mode_and_stcs_can_authorize_c2() -> Non
             "system_switch_cbtc": False,
         }
 
+        # The wire driving high authorizes C2 through the box ...
+        snap = await _wire(c, True)
+        assert _state(snap, "switch_box_1")["c2_authorized"] is True
+
+        # ... and the drop (the level-transfer latch releases C2) clears the
+        # box without any operator write. The pre-2026-10-10 feedback emitted
+        # True only, so the box stayed sticky-authorized and the CBTC side
+        # could never become exclusively authorized — the seam that forced the
+        # wire-cut workaround in scenarios/c2-to-cbtc-via-btm.
+        snap = await _wire(c, False)
+        assert _state(snap, "switch_box_1")["c2_authorized"] is False
+
+
+async def test_native_handover_flips_the_control_pair_on_wire_release() -> None:
+    async with running_app([T2]) as c:
+        await _manual_start(c)
+        await _set_box(c, "auto")
+
+        # C2 running: authorization wire high -> box derives the C2 pair.
+        assert _c2_values(await _wire(c, True)) == C2_SELECTED
+
+        # CBTC claims authorization while C2 still holds it: equal -> all
+        # four low (TIU forgiveness). This is why stage B must never pre-arm.
         r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1",
-            json={"cbtc_authorized": True, "c2_authorized": False},
+            "/api/trains/TRAIN001/equipment/switch_box_1", json={"cbtc_authorized": True}
         )
         assert r.status_code == 200
-        assert _switch_bits(r.json()) == {
-            "system_switch_c2": False,
-            "system_switch_auto": True,
-            "system_switch_cbtc": False,
-        }
+        assert _c2_values(await _wire(c, True)) == NEITHER_SELECTED
 
+        # The latch: C2 authorization drops on the wire, the box sees CBTC
+        # exclusively authorized and emits the CBTC pair — no manual release,
+        # no assertion on the ATP input rows, both wires intact.
+        snap = await _wire(c, False)
+        assert _state(snap, "switch_box_1")["c2_authorized"] is False
+        assert _c2_values(snap) == CBTC_SELECTED
+        # The CBTC device's TIU wire ("I am in control") rides the same pair:
+        # derived, so the box claim arms it with no second actor — the ATP's
+        # CBTC-level branch then holds C2 authorization low and the pattern
+        # HOLDS instead of collapsing to all-low.
+        bits = _out_bits(snap)
+        assert bits["cbtc_authorized_command"]["value"] is True
+        assert bits["cbtc_authorized_command"]["blockable"] is True
+
+
+async def test_cbtc_authorized_command_wire_is_derived_and_blockable() -> None:
+    async with running_app([T2]) as c:
+        await _manual_start(c)
+
+        # C2 control: pair C2 -> the device wire is low.
+        bits = _out_bits(await _train(c))
+        assert bits["cbtc_authorized_command"]["value"] is False
+
+        # Direct manual update requires blocking (it is a derived row).
         r = await c.post(
             "/api/trains/TRAIN001/equipment/stcs_atp_duo_1",
-            json={"command": "0" * 14 + "1" + "0" * 2},
+            json={"train_out_signals": {"cbtc_authorized_command": True}},
+        )
+        assert r.status_code == 400
+
+        # Block freezes it high while the box keeps feeding the C2 pair —
+        # the escape hatch for scenarios without a switch box driving it.
+        r = await c.post(
+            "/api/trains/TRAIN001/equipment/stcs_atp_duo_1",
+            json={
+                "block": ["cbtc_authorized_command"],
+                "train_out_signals": {"cbtc_authorized_command": True},
+            },
         )
         assert r.status_code == 200
-        assert _state(r.json(), "switch_box_1")["c2_authorized"] is True
+        assert _out_bits(r.json())["cbtc_authorized_command"]["value"] is True
 
 
 async def test_c2_authorization_feedback_respects_a_cut_wire() -> None:
@@ -317,6 +383,16 @@ def _c2_values(snap: dict) -> dict[str, bool]:
 async def test_control_state_bits_follow_position_and_auto_authorization() -> None:
     async with running_app([T2]) as c:
         await _manual_start(c)
+
+        # This is the box's pure truth table: hand-drive its authorization
+        # inputs, which requires cutting the ATP->box c2_authorized feedback
+        # wire (there is no live ATP here to hold the level). The box->ATP
+        # pattern wire stays intact — assertions below read it back.
+        r = await c.post(
+            "/api/trains/TRAIN001/links/cut",
+            json={"source": "stcs_atp_duo_1", "target": "switch_box_1"},
+        )
+        assert r.status_code == 200
 
         assert _c2_values(await _train(c)) == C2_SELECTED
         assert _out_bits(await _train(c))["c2_control_state_1_1"]["blockable"] is False

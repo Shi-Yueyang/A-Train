@@ -357,6 +357,13 @@ current state as an equipment intent carrying the matching cab's
 feedback whenever equipment changes, steps, resets, or is constructed with a
 configured open door.
 
+`cbtc_authorized_command` (bit 22) is the CBTC onboard device's "I am in
+control" wire into the C2 ATP. On the bench the CBTC device is not wired to
+A-Train, so the row derives from the switch box's CBTC control pair: it reads
+true exactly while `c2_control_state_2_1` / `c2_control_state_2_2` (bits
+24/29) are asserted, i.e. while the box reports CBTC in control. It is a
+derived row (blockable) — `block` it first to force a manual value.
+
 `direction_handle_forward_1` / `direction_handle_forward_2` (bits 5-6),
 `direction_handle_backward` (bit 7), `traction_handle_traction` (bit 9), and
 `traction_handle_brake` (bit 10) mirror the driving systems' raw handle
