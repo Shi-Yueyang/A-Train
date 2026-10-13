@@ -26,7 +26,7 @@ protocol) keeps treating the payload as opaque bytes (architectural.md §7.3).
     "nid_bg": 0,
     "q_link": false,
     "packets": [
-      { "packet": 41, "q_dir": 1, "l_packet": 40, "q_scale": 0, "d_leveltr": 1234, "m_leveltr": 2, "nid_stm": null, "l_ackleveltr": 5, "n_iter": 0, "transitions": [] }
+      { "packet": 41, "q_dir": 1, "l_packet": 63, "q_scale": 0, "d_leveltr": 1234, "m_leveltr": 2, "nid_stm": null, "l_ackleveltr": 5, "n_iter": 0, "transitions": [] }
     ]
   }
 }
@@ -61,8 +61,10 @@ to right:
 | User packet area (§4)       |  772 | packets in caller order, zero-padded           |
 | Information end            |    8 | `1111 1111` marks the end of the frame         |
 
-- Each packet is self-delimiting: `NID_PACKET` (8 bits) + `L_PACKET`
-  (13 bits, counting the packet bits that follow it) + packet fields.
+- Each packet is self-delimiting: `NID_PACKET` (8 bits) + `Q_DIR` (2 bits) +
+  `L_PACKET` (13 bits) + packet fields. `L_PACKET` is caller-supplied and
+  written verbatim; the STCS ATP requires it to be the **whole-packet
+  length** — from `NID_PACKET` through the last field (see §6).
 - Content that does not fit the 772-bit user packet area is rejected.
 - Output padding: the frame is already a whole number of bytes (830 bits →
   104 bytes; the last 6 bits belong to the zero padding).
@@ -90,7 +92,13 @@ defaults below encoding an uplink balise telegram.
 The values above are raw coded integers; the offset and split semantics stay
 with the caller, exactly as in the standard tables.
 
-## 4. Packet 41 — 等级转换信息包 (level transition order)
+## 4. Packets
+
+Supported `packet` numbers: **21** (gradient profile), **27** (static speed
+profile), **41** (level transition order), **44** with `nid_xuser` 1
+(C1-in-E44, CTCS-1 track sections).
+
+### 4.1 Packet 41 — 等级转换信息包 (level transition order)
 
 Every packet object requires `"packet": 41` plus the fields below. The encoder
 writes each supplied value in transmission order:
@@ -99,7 +107,7 @@ writes each supplied value in transmission order:
 | -------------- | ---: | ---------------------------------------------- |
 | `nid_packet`   |    8 | fixed `0010 1001` (= 41), written by the encoder |
 | `q_dir`        |    2 | 验证方向 (see enums below)                     |
-| `l_packet`     |   13 | 信息包位数: bits following this field, supplied by caller |
+| `l_packet`     |   13 | 信息包位数: whole-packet length (§2, §6), supplied by caller |
 | `q_scale`      |    2 | 距离/长度的分辨率 (see enums below)            |
 | `d_leveltr`    |   15 | 到等级转换点的距离                             |
 | `m_leveltr`    |    3 | 转换的列控等级                                 |
@@ -122,14 +130,99 @@ integers and does not restrict enum membership):
 - `nid_stm`: `0000 0001` CTCS-0, `0000 0010` CTCS-1, `0000 0011` CTCS-2,
   `0001 0000` reserved.
 
+### 4.2 Packet 21 — 坡度信息包 (gradient profile)
+
+| Field        | Bits | Value / meaning                                |
+| ------------ | ---: | ---------------------------------------------- |
+| `nid_packet` |    8 | fixed `21`, written by the encoder             |
+| `q_dir`      |    2 | 验证方向                                        |
+| `l_packet`   |   13 | whole-packet length, supplied by caller        |
+| `q_scale`    |    2 | 距离分辨率                                      |
+| `d_gradient` |   15 | 变坡点距离                                      |
+| `q_gdir`     |    1 | 坡度方向: `0` 下坡 (downhill), `1` 上坡 (uphill) |
+| `g_a`        |    8 | 千分坡度                                       |
+| `n_iter`     |    5 | 坡段数量, supplied by caller                    |
+| `gradients`  |    N | repeated items (max 31)                        |
+
+Each `gradients` item: `d_gradient` (15, 变坡点间距离/坡段长度), `q_gdir` (1),
+`g_a` (8).
+
+SUT acceptance notes (validated by the ATP, **not** by this encoder):
+`g_a` must be ≤ 35 (‰) or exactly `255` (END marker), the **last item's
+`g_a` must be 255** (`BTM_G_A_END` in `btm_etcs21_parse.c`), and uphill
+`g_a` may not be 0.
+
+### 4.3 Packet 27 — 线路允许速度信息包 (static speed profile)
+
+Two-level repetition: a header difference list, then SSP segments each
+carrying their own nested difference list.
+
+| Field          | Bits | Value / meaning                             |
+| -------------- | ---: | ------------------------------------------- |
+| `nid_packet`   |    8 | fixed `27`, written by the encoder          |
+| `q_dir`        |    2 | 验证方向                                     |
+| `l_packet`     |   13 | whole-packet length, supplied by caller     |
+| `q_scale`      |    2 | 距离分辨率                                   |
+| `d_static`     |   15 | 限制速度起点距离                             |
+| `v_static`     |    7 | 允许速度 (5 km/h steps)                      |
+| `q_front`      |    1 | 速度标量方向                                  |
+| `n_iter_diff`  |    5 | 头部列车类型数量 difference count            |
+| `diffs`        |    N | header repeated items (max 31)              |
+| `n_iter_ssp`   |    5 | 区段数量 SSP segment count                   |
+| `ssps`         |    N | repeated SSP segments (max 31)              |
+
+Each `diffs` item: `nc_diff` (4, 列车类型), `v_diff` (7, 速度差). Each `ssps`
+item: `d_static` (15), `v_static` (7), `q_front` (1), `n_iter_diff` (5), and
+its own `diffs` list (same item shape as the header's, required even when
+empty). Wire order per `BTM_parse_and_check_ETCS27`: header scalars →
+`n_iter_diff` → header diffs → `n_iter_ssp` → per segment (scalars →
+`n_iter_diff` → nested diffs).
+
+SUT acceptance notes: `v_static` must be ≤ 120 or exactly `127` (END marker),
+the **last segment's `v_static` must be 127** (`BTM_V_STATIC_END`);
+`v_diff` must be < 121.
+
+### 4.4 Packet 44, NID_XUSER 1 — C1 轨道电路信息包 (CTCS-1 track sections)
+
+The CTCS-1 packet is wrapped in an ETCS-44 packet header plus a user-sub
+header; both `l_packet` fields are caller-supplied raw values.
+
+| Field             | Bits | Value / meaning                            |
+| ----------------- | ---: | ------------------------------------------ |
+| `nid_packet`      |    8 | fixed `44`, written by the encoder         |
+| `q_dir`           |    2 | 验证方向                                    |
+| `l_packet`        |   13 | whole-packet length (see union note below) |
+| `nid_xuser`       |    9 | user ID: `1` = CTCS-1                      |
+| `q_dir_xuser`     |    2 | 验证方向 (sub-header)                        |
+| `l_packet_xuser`  |   13 | xuser body length, supplied by caller      |
+| `q_scale`         |    2 | 距离分辨率                                  |
+| `d_signal`        |   15 | 信号点距离                                  |
+| `nid_signal`      |    4 | 信号类型 (first section)                     |
+| `nid_frequency`   |    5 | 载频 (first section)                        |
+| `l_section`       |   15 | 轨道电路长度 (first section)                 |
+| `n_iter`          |    5 | 区段数量 additional sections, supplied by caller |
+| `sections`        |    N | repeated section items (max 31)            |
+
+Each `sections` item: `nid_signal` (4), `nid_frequency` (5), `l_section` (15).
+
+SUT acceptance notes: the ATP checks the union
+`l_packet == l_packet_xuser + 8 + 2 + 13` at telegram split time
+(`Union_check_L_PACKET` in `btm_telegram.c`) and rejects `nid_signal ≥ 8`,
+`nid_frequency ≥ 13`, and sideband mismatches in `btm_ctcs1_parse.c` — the
+encoder writes what it is given.
+
 ## 5. Validation rules
 
 - Unknown fields at any level (`telegram`, packet, item) are rejected —
   typos must not silently drop data.
 - Integer fields must be JSON integers (not booleans, not strings) in
   `[0, 2^bits - 1]`.
-- Missing required fields, `packet` numbers other than 41, oversized
-  repeat lists, and content that exceeds the frame are rejected.
+- Missing required fields, `packet` numbers outside `[21, 27, 41, 44]`,
+  oversized repeat lists, and content that exceeds the frame are rejected.
+- Repeat lists must be supplied even when empty (`n_iter: 0` with
+  `gradients: []` etc.); the count field and the list length are **not**
+  cross-checked — a mismatch encodes silently and the SUT rejects the
+  telegram.
 
 ## 6. Specification provenance and open checks
 
@@ -139,8 +232,21 @@ integers and does not restrict enum membership):
 - Packet 41 (framing, widths, enums) is the CTCS level transition order
   table supplied by the project owner; it uses an 8-bit `NID_PACKET` and
   `NID_STM`, unlike the 10-bit `NID_PACKET`/`NID_NTC` of ETCS Baseline 3.
-- Open convention check: `L_PACKET` is encoded as the number of bits
-  following the `L_PACKET` field. If your ATP expects it to count the whole
-  packet (including `NID_PACKET`/`L_PACKET`), adjust `encode_packet()` in
-  `packets.py`, this document, and the golden vectors in
-  `tests/test_telegram_codec.py` together.
+- Packets 21, 27, and 44/C1 (framing, widths) are taken from the SUT packet
+  headers `CVC-Noir/Source/ATP_CODE/BTM/BTM_PACKETS/btm_etcs21_define.h`,
+  `btm_etcs27_define.h`, `btm_ctcs1_define.h` (plus `BTM_GENERIC/btm_define.h`
+  for shared widths), cross-verified against the SUT-accepted line-data
+  telegram exercised on the bench 2026-10-05 and 2026-10-13; the
+  `test_enter_fs_mode_triple_golden_bytes` vector pins byte-identity with
+  that payload.
+- `L_PACKET` convention (resolved by bench evidence): the STCS ATP requires
+  the **whole-packet length** — `NID_PACKET` through the last field. Every
+  `BTM_parse_and_check_*` asserts `l_packet == tmp_idx - start_idx`, and
+  `Split_telegram_packets` advances by `l_packet` from the packet start.
+  The encoder writes the caller-supplied value verbatim, so callers targeting
+  this ATP must supply whole-packet lengths. The legacy packet-41 golden
+  vectors in `tests/test_telegram_codec.py` carry bits-after values and are
+  structural-only assertions — not ATP-accepted payloads.
+- The ATP parses packets 21/27/44-C1 only from **linked** balise groups
+  (`q_link: 1` in the telegram header); unlinked telegrams are refused
+  upstream of the packet parsers (`btm_c2ato_packets_manager.c`).

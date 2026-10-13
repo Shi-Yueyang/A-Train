@@ -17,7 +17,7 @@ from typing import Any
 from .bits import BitWriter
 from .errors import TelegramError
 from .fields import reject_unknown
-from .packets import Packet41, encode_packet, parse_packet
+from .packets import Packet, encode_packet, parse_packet
 
 FRAME_BITS = 830
 USER_PACKET_AREA_BITS = 772
@@ -44,7 +44,7 @@ class Telegram:
     nid_c: int
     nid_bg: int
     q_link: bool
-    packets: tuple[Packet41, ...]
+    packets: tuple[Packet, ...]
 
     # Example complete packet list:
     # {
@@ -52,7 +52,7 @@ class Telegram:
     #         {
     #             "packet": 41,
     #             "q_dir": 1,
-    #             "l_packet": 40,
+    #             "l_packet": 63,  # whole-packet length, see docs §6
     #             "q_scale": 0,
     #             "d_leveltr": 1234,
     #             "m_leveltr": 2,
