@@ -10,7 +10,115 @@
 const API = "/api";
 const BTM_INPUT_FORMATS = {
   raw: { label: "Raw hex bytes" },
-  etcs41: { label: "ETCS-41 JSON" },
+  telegram: { label: "CTCS telegram JSON" },
+};
+const BTM_TELEGRAM_HEADER = {
+  q_updown: 1,
+  m_version: 16,
+  q_media: 0,
+  n_pig: 0,
+  n_total: 0,
+  m_dup: 0,
+  m_mcount: 255,
+  nid_c: 2,
+  nid_bg: 520,
+  q_link: true,
+};
+const BTM_TELEGRAM_EXAMPLES = {
+  "21": {
+    label: "Packet 21 - Gradient profile",
+    telegram: {
+      ...BTM_TELEGRAM_HEADER,
+      packets: [
+        {
+          packet: 21,
+          q_dir: 2,
+          l_packet: 78,
+          q_scale: 1,
+          d_gradient: 0,
+          q_gdir: 0,
+          g_a: 0,
+          n_iter: 1,
+          gradients: [{ d_gradient: 3000, q_gdir: 0, g_a: 255 }],
+        },
+      ],
+    },
+  },
+  "27": {
+    label: "Packet 27 - Static speed profile",
+    telegram: {
+      ...BTM_TELEGRAM_HEADER,
+      packets: [
+        {
+          packet: 27,
+          q_dir: 2,
+          l_packet: 86,
+          q_scale: 1,
+          d_static: 0,
+          v_static: 24,
+          q_front: 0,
+          n_iter_diff: 0,
+          diffs: [],
+          n_iter_ssp: 1,
+          ssps: [
+            {
+              d_static: 3000,
+              v_static: 127,
+              q_front: 0,
+              n_iter_diff: 0,
+              diffs: [],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  "41": {
+    label: "Packet 41 - Level transition",
+    telegram: {
+      ...BTM_TELEGRAM_HEADER,
+      packets: [
+        {
+          packet: 41,
+          q_dir: 1,
+          l_packet: 63,
+          q_scale: 0,
+          d_leveltr: 1234,
+          m_leveltr: 2,
+          nid_stm: null,
+          l_ackleveltr: 5,
+          n_iter: 0,
+          transitions: [],
+        },
+      ],
+    },
+  },
+  "44": {
+    label: "Packet 44 / C1 - Track sections",
+    telegram: {
+      ...BTM_TELEGRAM_HEADER,
+      packets: [
+        {
+          packet: 44,
+          q_dir: 2,
+          l_packet: 141,
+          nid_xuser: 1,
+          q_dir_xuser: 2,
+          l_packet_xuser: 118,
+          q_scale: 1,
+          d_signal: 0,
+          nid_signal: 0,
+          nid_frequency: 1,
+          l_section: 500,
+          n_iter: 2,
+          sections: [
+            { nid_signal: 0, nid_frequency: 1, l_section: 500 },
+            { nid_signal: 0, nid_frequency: 1, l_section: 500 },
+          ],
+        },
+      ],
+    },
+  },
 };
 const state = {
   status: null,
@@ -674,6 +782,17 @@ function buildBtmCard(entry) {
   modeLabel.appendChild(mode);
   card.appendChild(modeLabel);
 
+  const exampleLabel = document.createElement("label");
+  exampleLabel.className = "btm-mode-label";
+  exampleLabel.textContent = "Load JSON example";
+  const exampleKeys = Object.keys(BTM_TELEGRAM_EXAMPLES);
+  const example = selectEl(
+    ["", ...exampleKeys],
+    ["Choose packet...", ...exampleKeys.map((key) => BTM_TELEGRAM_EXAMPLES[key].label)]
+  );
+  exampleLabel.appendChild(example);
+  card.appendChild(exampleLabel);
+
   const payloadLabel = document.createElement("label");
   payloadLabel.className = "btm-payload-label";
   const payloadTitle = document.createElement("span");
@@ -693,13 +812,19 @@ function buildBtmCard(entry) {
   card.appendChild(payloadLabel);
 
   const setInputMode = () => {
-    const structured = mode.value === "etcs41";
-    payloadTitle.textContent = structured ? "ETCS-41 object" : "Payload (hex)";
+    const structured = mode.value === "telegram";
+    payloadTitle.textContent = structured ? "CTCS telegram object" : "Payload (hex)";
     payload.placeholder = structured
-      ? '{\n  "packets": [\n    {\n      "packet": 41,\n      "q_dir": 1,\n      "l_packet": 40,\n      "q_scale": 0,\n      "d_leveltr": 1234,\n      "m_leveltr": 2,\n      "nid_stm": null,\n      "l_ackleveltr": 5,\n      "n_iter": 0,\n      "transitions": []\n    }\n  ],\n  "q_updown": 1,\n  "m_version": 16,\n  "q_media": 0,\n  "n_pig": 0,\n  "n_total": 0,\n  "m_dup": 0,\n  "m_mcount": 255,\n  "nid_c": 0,\n  "nid_bg": 0,\n  "q_link": false\n}'
+      ? JSON.stringify(BTM_TELEGRAM_EXAMPLES["41"].telegram, null, 2)
       : "01 23 a4 ff 00 81 72";
-    payload.setAttribute("aria-label", `${key} ${structured ? "ETCS-41 JSON" : "payload (hex)"}`);
-    hint.textContent = structured ? "" : "Hex bytes are converted to base64 before sending.";
+    payload.setAttribute(
+      "aria-label",
+      `${key} ${structured ? "CTCS telegram JSON" : "payload (hex)"}`
+    );
+    exampleLabel.hidden = !structured;
+    hint.textContent = structured
+      ? "Supports packets 21, 27, 41, and 44 with nid_xuser 1 (C1). The complete telegram header is required."
+      : "Hex bytes are converted to base64 before sending.";
     payload.oninput = () =>
       structured
         ? (preview.textContent = "")
@@ -712,12 +837,19 @@ function buildBtmCard(entry) {
     payload.oninput();
   };
   mode.onchange = setInputMode;
+  example.onchange = () => {
+    const selected = BTM_TELEGRAM_EXAMPLES[example.value];
+    if (!selected) return;
+    payload.value = JSON.stringify(selected.telegram, null, 2);
+    example.value = "";
+    payload.oninput();
+  };
   setInputMode();
 
   const clearBtn = document.createElement("button");
   clearBtn.textContent = "Clear";
   clearBtn.onclick = () => {
-    payload.value = mode.value === "etcs41" ? payload.placeholder : "";
+    payload.value = mode.value === "telegram" ? payload.placeholder : "";
     payload.oninput();
   };
 
@@ -726,7 +858,7 @@ function buildBtmCard(entry) {
   const send = document.createElement("button");
   send.textContent = "Send";
   send.onclick = () =>
-    mode.value === "etcs41"
+    mode.value === "telegram"
       ? sendBtmStructuredInput(key, payload.value)
       : sendBtmPayload(key, payload.value);
   const resetBtn = document.createElement("button");

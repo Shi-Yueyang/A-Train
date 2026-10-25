@@ -35,6 +35,12 @@ async def test_static_assets_are_served(app_client) -> None:
     assert "speed_gain" in js.text
     assert "is_cbtc_authorized" not in js.text
     assert "Switch position" in js.text
+    assert "CTCS telegram JSON" in js.text
+    assert "Supports packets 21, 27, 41, and 44" in js.text
+    assert "Packet 21 - Gradient profile" in js.text
+    assert "Packet 27 - Static speed profile" in js.text
+    assert "Packet 41 - Level transition" in js.text
+    assert "Packet 44 / C1 - Track sections" in js.text
 
     css = await app_client.get("/style.css")
     assert css.status_code == 200
@@ -42,6 +48,7 @@ async def test_static_assets_are_served(app_client) -> None:
     assert "max-height: 16rem" in css.text
     assert "overflow-y: scroll" in css.text
     assert ".equipment-card pre::-webkit-scrollbar-thumb" in css.text
+    assert ".btm-mode-label[hidden]" in css.text
 
 
 async def test_api_remains_reachable_alongside_static_mount(app_client) -> None:

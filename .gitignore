@@ -21,3 +21,4 @@ venv/
 uv.lock
 build
 /train.json
+run.bat

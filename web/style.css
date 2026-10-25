@@ -86,6 +86,10 @@ input[type="range"] {
   font-size: 0.78rem;
 }
 
+.btm-mode-label[hidden] {
+  display: none;
+}
+
 .btm-mode-label select {
   box-sizing: border-box;
   width: 100%;
