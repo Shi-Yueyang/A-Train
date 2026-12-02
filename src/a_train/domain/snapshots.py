@@ -122,12 +122,14 @@ class StcsAtpSnapshot:
     ``last_command_time`` the wall-clock time (POSIX seconds) at which the
     core applied that assertion (``None`` until the first command). Derived
     train-out signals report their ``blockable``/``blocked`` state per
-    :class:`SignalState`.
+    :class:`SignalState`. ``analogue_out`` is the numeric feedback array
+    (length from the instance's ``analogue_channels`` config; zero-filled).
     """
 
     last_command: str | None = None
     last_command_time: float | None = None
     train_out_signal: str = ""
+    analogue_out: tuple[float, ...] = ()
     train_in_states: tuple[SignalState, ...] = ()
     train_out_states: tuple[SignalState, ...] = ()
 

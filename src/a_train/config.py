@@ -1,14 +1,14 @@
-"""Startup configuration for the declarative train and ATP listeners.
+"""Startup configuration for the declarative train and OBS listeners.
 
 The whole startup configuration lives in the single ``--train-config`` JSON
-file: a ``train`` object describing the train, cabs, physics, and equipment,
-plus an optional ``atp`` array of local listener addresses. The parsed
-configuration is handed to the server through the ``A_TRAIN_CONFIG``
-environment variable so the uvicorn factory and reload subprocesses receive
-the same values.
+file with a flat shape: ``train_id``, ``cabs``, ``physics``, and ``equipment``
+at the top level, plus an optional ``obs_host`` string in ``host:port`` form
+(comma-separated for several listeners). The parsed configuration is handed to
+the server through the ``A_TRAIN_CONFIG`` environment variable so the uvicorn
+factory and reload subprocesses receive the same values.
 
 Listener dictionaries are plain transport-neutral data: ``host``
-(non-empty str) and ``port`` (1-65535). ATP connections carry no cab binding;
+(non-empty str) and ``port`` (1-65535). OBS connections carry no cab binding;
 the train identity and cab targets live in the protocol messages.
 """
 
@@ -71,28 +71,37 @@ def _generated_equipment_key(equipment_type: str, params: Mapping[str, Any], use
     return key
 
 
-def validate_endpoint(entry: Mapping[str, Any], where: str = "atp listener") -> dict[str, Any]:
-    """Normalise one listener mapping, raising ConfigError on invalid fields."""
+def parse_obs_host(entry: Any, where: str = "obs_host") -> dict[str, Any]:
+    """Normalise one ``host:port`` listener string, raising ConfigError when invalid."""
 
-    if not isinstance(entry, Mapping):
-        raise ConfigError(f"{where}: expected an object, got {entry!r}")
-    unknown = set(entry) - {"host", "port"}
-    if unknown:
-        raise ConfigError(f"{where}: unknown field(s) {sorted(unknown)}")
-    return {
-        "host": _require_str(entry.get("host"), "host", where),
-        "port": _require_int(entry.get("port"), "port", where, 1, _MAX_PORT),
-    }
+    if not isinstance(entry, str) or not entry.strip():
+        raise ConfigError(f"{where}: expected a 'host:port' string, got {entry!r}")
+    host, sep, port = entry.rpartition(":")
+    if not sep or not host:
+        raise ConfigError(f"{where}: expected 'host:port', got {entry!r}")
+    try:
+        port_value = int(port)
+    except ValueError:
+        raise ConfigError(f"{where}: port must be an integer, got {entry!r}") from None
+    if not 1 <= port_value <= _MAX_PORT:
+        raise ConfigError(f"{where}: port must be in [1, {_MAX_PORT}], got {entry!r}")
+    return {"host": host.strip(), "port": port_value}
 
 
-def endpoints_from_data(data: Any, where: str = "atp listeners") -> list[dict[str, Any]]:
-    """Validate the ``atp`` array: one local ``{host, port}`` listener per entry."""
+def endpoints_from_data(data: Any, where: str = "obs_host") -> list[dict[str, Any]]:
+    """Validate the ``obs_host`` value: a ``host:port`` string (or list of them)."""
 
-    if data is None:
+    if data is None or (isinstance(data, str) and not data.strip()):
         return []
-    if not isinstance(data, list):
-        raise ConfigError(f"{where}: expected a list, got {type(data).__name__}")
-    return [validate_endpoint(entry, where=f"{where}[{i}]") for i, entry in enumerate(data)]
+    items = [data] if isinstance(data, str) else data
+    if not isinstance(items, list):
+        raise ConfigError(
+            f"{where}: expected a 'host:port' string or list, got {type(data).__name__}"
+        )
+    parts = [
+        piece for item in items for piece in (item.split(",") if isinstance(item, str) else [item])
+    ]
+    return [parse_obs_host(part, where=f"{where}[{i}]") for i, part in enumerate(parts)]
 
 
 def train_config_from_data(data: Mapping[str, Any]):
@@ -101,16 +110,15 @@ def train_config_from_data(data: Mapping[str, Any]):
     from .domain.train import EquipmentConfig, TrainConfig
 
     root = _require_mapping(data, "train config")
-    if "train" in root:
-        root = _require_mapping(root["train"], "train config.train")
-    unknown = set(root) - {"train_id", "cabs", "physics", "equipment"}
+    unknown = set(root) - {"train_id", "cabs", "physics", "equipment", "obs_host"}
     if unknown:
-        raise ConfigError(
-            f"train config: unknown key(s) {sorted(unknown)}; ATP "
-            "endpoints belong in the top-level 'atp' array, not in 'train'"
-            if "atp" in unknown
-            else f"train config: unknown key(s) {sorted(unknown)}"
+        hint = (
+            "; the config is flat now: train fields live at the top level and "
+            "the listener is the 'obs_host' 'host:port' string"
+            if unknown & {"train", "atp"}
+            else ""
         )
+        raise ConfigError(f"train config: unknown key(s) {sorted(unknown)}{hint}")
 
     train_id = _require_str(root.get("train_id"), "train_id", "train config")
     cabs = root.get("cabs")
@@ -203,7 +211,6 @@ def train_config_from_data(data: Mapping[str, Any]):
         initial_speed=_require_number(
             physics.get("initial_speed", 0.0), "initial_speed", "train config.physics"
         ),
-        initial_door_state=physics.get("initial_door_state", "closed"),
         cab_facings=facings,
         equipment_configs=(None if equipment_configs is None else tuple(equipment_configs)),
     )
@@ -212,15 +219,17 @@ def train_config_from_data(data: Mapping[str, Any]):
 def startup_config_from_data(
     data: Mapping[str, Any],
 ) -> tuple[Any | None, list[dict[str, Any]]]:
-    """Parse the full startup file shape: an optional train plus ATP endpoints.
+    """Parse the flat startup file shape: train fields plus ``obs_host``.
 
-    Accepts the wrapped ``{"train": {...}, "atp": [...]}`` form, a bare train
-    object, or an ``{"atp": [...]}``-only mapping (training is then ``None``).
+    A root carrying only ``obs_host`` (no ``train_id``) yields ``train`` of
+    ``None`` so the environment handoff can configure listeners alone.
     """
 
     root = _require_mapping(data, "startup config")
-    train = None if ("atp" in root and "train" not in root) else train_config_from_data(root)
-    endpoints = endpoints_from_data(root.get("atp"), where="startup config.atp")
+    train = (
+        None if ("obs_host" in root and "train_id" not in root) else train_config_from_data(root)
+    )
+    endpoints = endpoints_from_data(root.get("obs_host"), where="startup config.obs_host")
     return train, endpoints
 
 
@@ -279,7 +288,6 @@ def train_config_to_data(config) -> dict[str, Any]:
             "initial_speed": config.initial_speed,
             "max_traction_accel": config.max_traction_accel,
             "max_decel": config.max_decel,
-            "initial_door_state": config.initial_door_state,
         },
         "equipment": equipment,
     }
@@ -293,9 +301,9 @@ def config_to_data(
 
     data: dict[str, Any] = {}
     if train_config is not None:
-        data["train"] = train_config_to_data(train_config)
+        data.update(train_config_to_data(train_config))
     if atp_endpoints:
-        data["atp"] = [dict(entry) for entry in atp_endpoints]
+        data["obs_host"] = ",".join(f"{entry['host']}:{entry['port']}" for entry in atp_endpoints)
     return data
 
 

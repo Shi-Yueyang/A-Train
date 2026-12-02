@@ -445,7 +445,7 @@ intent while its mode handle is engaged, overwriting the legacy drive-demand
 lever; a released (off) intent lapses and the lever applies again. Engaged
 systems of several cabs act additively; cabs still carry no authority. Each
 driving system also asserts its raw handle positions to the matching
-`stcs_atp_duo_<cab_id>` instance as a
+`obs_stcs_atp_duo_<cab_id>` instance as a
 feedback intent, the same pattern as door state.
 The separate `control_mode` selects `manual` or an installed speed-planning
 control law — a registered name such as `stopping_envelope`; it does not
@@ -528,7 +528,7 @@ current batch (state assertions: an absent input lapses, so a released
 protection brake or a returned-to-off driving handle stops affecting the
 next step), and routes equipment-target intents to the target's
 `apply_control()` (e.g. door and driving-system handle feedback into
-the matching `stcs_atp_duo_<cab_id>` instance), skipping every delivery over
+the matching `obs_stcs_atp_duo_<cab_id>` instance), skipping every delivery over
 a cut physical wire (§3.7); it also runs after every accepted equipment
 control, after reset, and once at construction. `get_snapshot()` returns a newly constructed immutable train snapshot; it
 never exposes the aggregate or mutable equipment objects.
@@ -638,8 +638,8 @@ the source is an equipment key or a `cab_<id>` broadcast source and the
 recipient is one concrete equipment key or `train`. Grouped intent targets
 (`all_equipments`, the shared `stcs_atp` feedback group) are expanded to their
 concrete recipients at delivery time, so cutting e.g.
-`left_door -> stcs_atp_duo_1` leaves the parallel `left_door ->
-stcs_atp_duo_2` wire delivering.
+`left_door -> obs_stcs_atp_duo_1` leaves the parallel `left_door ->
+obs_stcs_atp_duo_2` wire delivering.
 
 A cut delivery is a dropped message, not a zeroed one: the recipient keeps its
 last delivered value while the wire is cut (stale-signal semantics), and
@@ -710,7 +710,7 @@ The wire protocol itself -- transport and framing, connection lifecycle and
 reconnection, the full message catalog with field-level definitions
 (`TRAIN_STATE`, `ATP_COMMAND`, `ERROR`), validation and error codes,
 configuration and observability -- is specified in
-**[`atp-api.md`](atp-api.md)**, which mirrors the implementation in
+**[`obs-api.md`](obs-api.md)**, which mirrors the implementation in
 `src/a_train/adapters/atp/`.
 
 In one paragraph: A-Train listens on every configured ATP address, streams
@@ -955,7 +955,7 @@ train-simulator/
 │
 ├── docs/
 │   ├── architectural.md            # System architecture and module contracts.
-│   ├── atp-api.md                  # ATP TCP/NDJSON wire protocol contract.
+│   ├── obs-api.md                  # ATP TCP/NDJSON wire protocol contract.
 │   ├── web-api.md                  # Implemented HTTP/WebSocket API contract.
 │   ├── btm-telegram.md             # JSON-to-CTCS balise telegram encoding contract.
 │   └── TODO.md                     # Deferred implementation work.

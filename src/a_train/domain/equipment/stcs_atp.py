@@ -17,10 +17,16 @@ lets the rule shine through again immediately.
 The train-in ``c2_authorized`` bit is mirrored to the cab's switch box as a
 live level every pass (that box input is an authorization *wire*, not a knob;
 manual writes to it hold only behind a ``stcs_atp -> switch_box`` cut).
+
+``analogue_out`` is a fixed-length numeric feedback array (configurable
+channel count, zero at startup); channels are written sparsely through the
+``analogue_out`` control and it ships on the OBS wire beside ``digital_out``
+(obs-api.md §3.1). ``simulation/reset`` re-zeroes it.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -110,7 +116,7 @@ _CBTC_AUTH_COMMAND = SignalDefinition(
 # Handle-mirror rows are asserted at ingest from the driving system's feedback
 # intent (see ``_apply_handle_feedback``), not derived from STCS's own signal
 # maps: plain signals, ``blockable`` false, and the freeze lever is the
-# physical wire cut ``driving_system_<cab> -> stcs_atp_duo_<cab>`` (§3.7).
+# physical wire cut ``driving_system_<cab> -> obs_stcs_atp_duo_<cab>`` (§3.7).
 # The forward pair are duplicate bit wires of a single signal — both rows
 # always carry one value; the ``_1``/``_2`` suffix is not a cab index.
 _DIRECTION_FORWARD_1 = SignalDefinition("direction_handle_forward_1")
@@ -127,9 +133,15 @@ class StcsAtpBase:
     ATP_TO_TRAIN_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
     TRAIN_TO_ATP_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
 
-    def __init__(self, key: str, *, cab_id: int) -> None:
+    def __init__(self, key: str, *, cab_id: int, analogue_channels: int = 0) -> None:
+        if isinstance(analogue_channels, bool) or not isinstance(analogue_channels, int):
+            raise ValueError("stcs_atp analogue_channels must be an integer")
+        if analogue_channels < 0:
+            raise ValueError("stcs_atp analogue_channels must not be negative")
         self._key = key
         self._cab_id = cab_id
+        self._analogue_channels = analogue_channels
+        self._analogue_out: tuple[float, ...] = (0.0,) * analogue_channels
         self._last_command: str | None = None
         self._last_command_time: float | None = None
         self._handles: dict[int, tuple[str, str]] = {}
@@ -186,6 +198,29 @@ class StcsAtpBase:
             self._train_in_states.update(control.train_in_signals)
         if control.train_out_signals is not None:
             self._train_out_states.update(control.train_out_signals)
+        if control.analogue_out is not None:
+            self._apply_analogue_out(control.analogue_out)
+
+    def _apply_analogue_out(self, updates: dict[int, float]) -> None:
+        if not isinstance(updates, dict) or not updates:
+            raise ValueError("stcs_atp analogue_out must be a non-empty object")
+        values = list(self._analogue_out)
+        for index, value in updates.items():
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise ValueError(
+                    f"stcs_atp analogue_out keys must be channel indices, got {index!r}"
+                )
+            if not 0 <= index < len(values):
+                raise ValueError(
+                    f"stcs_atp analogue_out channel index out of range: {index} "
+                    f"(instance has {len(values)} channels)"
+                )
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"stcs_atp analogue_out values must be numbers, got {value!r}")
+            if not math.isfinite(value):
+                raise ValueError(f"stcs_atp analogue_out values must be finite, got {value!r}")
+            values[index] = float(value)
+        self._analogue_out = tuple(values)
 
     def _validate_signal_updates(self, control: StcsAtpControl) -> None:
         if control.train_in_signals is not None:
@@ -416,6 +451,7 @@ class StcsAtpBase:
             last_command=self._last_command,
             last_command_time=self._last_command_time,
             train_out_signal="".join("1" if signal.value else "0" for signal in train_out),
+            analogue_out=self._analogue_out,
             train_in_states=tuple(
                 SignalState(name=name, value=self._train_in_states[name])
                 for name in (signal.name for signal in self.ATP_TO_TRAIN_SIGNALS)
@@ -426,6 +462,7 @@ class StcsAtpBase:
     def reset(self) -> None:
         self._last_command = None
         self._last_command_time = None
+        self._analogue_out = (0.0,) * self._analogue_channels
         self._handles.clear()
         self._blocked.clear()
         self._train_in_states = {
@@ -442,7 +479,7 @@ class StcsAtpBase:
 class StcsAtpDuo(StcsAtpBase):
     """Duo STCS ATP signal layout."""
 
-    type = "stcs_atp_duo"
+    type = "obs_stcs_atp_duo"
     ATP_TO_TRAIN_SIGNALS = (
         SignalDefinition("emergency_brake_1"),
         SignalDefinition("emergency_brake_2"),
@@ -499,7 +536,7 @@ class StcsAtpDuo(StcsAtpBase):
 class StcsAtpSolo(StcsAtpBase):
     """C2+ATO solo STCS ATP signal layout."""
 
-    type = "stcs_atp_solo"
+    type = "obs_stcs_atp_solo"
     ATP_TO_TRAIN_SIGNALS = (
         SignalDefinition("emergency_brake_1"),
         SignalDefinition("emergency_brake_2"),

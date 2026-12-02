@@ -20,7 +20,11 @@ CUSTOM = TrainConfig(
     equipment_configs=(
         EquipmentConfig("door", "left_door", {"side": "left"}),
         EquipmentConfig("btm", "btm_10", {"cab_id": 10}),
-        EquipmentConfig("stcs_atp_duo", "stcs_atp_duo_10", {"cab_id": 10}),
+        EquipmentConfig(
+            "obs_stcs_atp_duo",
+            "obs_stcs_atp_duo_10",
+            {"cab_id": 10, "analogue_channels": 3},
+        ),
         EquipmentConfig(
             "driving_system",
             "driving_system_10",
@@ -49,9 +53,12 @@ async def test_environment_train_config_reaches_public_snapshot(configured_clien
     assert {entry["key"] for entry in train["equipment"]} == {
         "left_door",
         "btm_10",
-        "stcs_atp_duo_10",
+        "obs_stcs_atp_duo_10",
         "driving_system_10",
     }
+    stcs = next(entry for entry in train["equipment"] if entry["key"] == "obs_stcs_atp_duo_10")
+    assert stcs["type"] == "obs_stcs_atp_duo"
+    assert stcs["state"]["analogue_out"] == [0.0, 0.0, 0.0]
 
     response = await configured_client.post(
         "/api/trains/CUSTOM001/commands", json={"cab_id": 10, "key": False}

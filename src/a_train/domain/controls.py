@@ -27,7 +27,7 @@ class CabStateControl:
 
 @dataclass(frozen=True)
 class StcsAtpControl:
-    """The complete writable surface of one ``stcs_atp_duo_<cab_id>`` instance.
+    """The complete writable surface of one ``obs_stcs_atp_duo_<cab_id>`` instance.
 
     Every field is optional; ``None`` leaves that state unchanged. ``command``
     is the raw ATP-to-train bit string; the door fields are observed door
@@ -43,6 +43,9 @@ class StcsAtpControl:
     named derived train-out signals (all-or-nothing validation). ``system_switch``
     is one switch box position assert, delivered through the stcs_atp feedback
     group and mirrored to the matching cab's one-hot ``system_switch_*`` bits.
+    ``analogue_out`` is a sparse channel-index to value update of the
+    instance's numeric feedback array (indices beyond ``analogue_channels``
+    are rejected).
     """
 
     command: str | None = None
@@ -57,6 +60,7 @@ class StcsAtpControl:
     block: tuple[str, ...] | None = None
     unblock: tuple[str, ...] | None = None
     system_switch: str | None = None
+    analogue_out: dict[int, float] | None = None
 
 
 @dataclass(frozen=True)

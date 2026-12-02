@@ -17,13 +17,11 @@ EQUIPMENT_FACTORIES: dict[str, Callable[..., Equipment[Any]]] = {}
 
 def _create_door(
     key: str,
-    ctx: EquipmentContext,
+    _ctx: EquipmentContext,
     *,
-    initial_state: str | None = None,
+    initial_state: str = "closed",
     side: str | None = None,
 ) -> Door:
-    if initial_state is None:
-        initial_state = ctx.initial_door_state
     if side is None:
         prefix = key.split("_", 1)[0]
         side = prefix if prefix in ("left", "right") else None
@@ -44,15 +42,31 @@ def _create_btm(key: str, _ctx: EquipmentContext, *, cab_id: int | None = None) 
 
 
 def _create_stcs_atp_duo(
-    key: str, _ctx: EquipmentContext, *, cab_id: int | None = None
+    key: str,
+    _ctx: EquipmentContext,
+    *,
+    cab_id: int | None = None,
+    analogue_channels: int = 0,
 ) -> StcsAtpDuo:
-    return StcsAtpDuo(key, cab_id=_cab_id_from_key(key, "stcs_atp_duo_", cab_id))
+    return StcsAtpDuo(
+        key,
+        cab_id=_cab_id_from_key(key, "obs_stcs_atp_duo_", cab_id),
+        analogue_channels=analogue_channels,
+    )
 
 
 def _create_stcs_atp_solo(
-    key: str, _ctx: EquipmentContext, *, cab_id: int | None = None
+    key: str,
+    _ctx: EquipmentContext,
+    *,
+    cab_id: int | None = None,
+    analogue_channels: int = 0,
 ) -> StcsAtpSolo:
-    return StcsAtpSolo(key, cab_id=_cab_id_from_key(key, "stcs_atp_solo_", cab_id))
+    return StcsAtpSolo(
+        key,
+        cab_id=_cab_id_from_key(key, "obs_stcs_atp_solo_", cab_id),
+        analogue_channels=analogue_channels,
+    )
 
 
 def _create_switch_box(
@@ -100,8 +114,8 @@ EQUIPMENT_FACTORIES.update(
     {
         "door": _create_door,
         "btm": _create_btm,
-        "stcs_atp_duo": _create_stcs_atp_duo,
-        "stcs_atp_solo": _create_stcs_atp_solo,
+        "obs_stcs_atp_duo": _create_stcs_atp_duo,
+        "obs_stcs_atp_solo": _create_stcs_atp_solo,
         "driving_system": _create_driving_system,
         "switch_box": _create_switch_box,
     }

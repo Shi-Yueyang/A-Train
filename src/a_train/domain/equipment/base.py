@@ -60,5 +60,4 @@ class Equipment(Protocol[EquipmentControlT]):
 class EquipmentContext:
     """Train-scope configuration shared with equipment factories."""
 
-    initial_door_state: str
     cab_facings: dict[int, int] = field(default_factory=dict)

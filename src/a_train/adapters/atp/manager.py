@@ -1,4 +1,4 @@
-"""Hosts ATP TCP listeners and bridges snapshots and ATP commands (§2.6)."""
+"""Hosts OBS TCP listeners and bridges snapshots and OBS commands (§2.6)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ...domain.train import EquipmentControlRequest, TrainControl
 from ...simulation.commands import EquipmentCommand, TrainControlCommand
 from .connection import AtpConnection
-from .protocol import decode_line, make_error, parse_atp_command
+from .protocol import decode_line, make_error, parse_obs_command
 
 if TYPE_CHECKING:
     from ...simulation.core import SimulationCore
@@ -180,37 +180,37 @@ class AtpManager:
             snapshot = await queue.get()
             client.publish(snapshot)
 
-    # -- Inbound ATP content (atp-api.md §4, §5) ---------------------------------
+    # -- Inbound OBS content (obs-api.md §4, §5) ----------------------------------
 
     async def _handle_inbound(
         self, client: AtpConnection, message: dict[str, Any]
     ) -> None:
         mtype = message.get("type")
-        if mtype == "atp_command":
-            await self._handle_atp_command(client, message)
+        if mtype == "cmd":
+            await self._handle_obs_command(client, message)
         elif mtype == "error":
-            logger.warning("%s: ATP reported error: %r", client.ident, message)
+            logger.warning("%s: OBS reported error: %r", client.ident, message)
         else:
             client.send_message(
                 make_error("unknown_message_type", f"unexpected message type: {mtype!r}")
             )
 
-    async def _handle_atp_command(
+    async def _handle_obs_command(
         self, client: AtpConnection, message: dict[str, Any]
     ) -> None:
         train_id = self._core.train_id
         try:
-            cab_id, drive_demand, door, atp_signal = parse_atp_command(message)
+            cab, drive, door, atp_signal = parse_obs_command(message)
         except ValueError as exc:
-            client.send_message(make_error("invalid_atp_command", str(exc)))
+            client.send_message(make_error("invalid_obs_command", str(exc)))
             return
 
         commands: list[Any] = []
-        if drive_demand is not None:
+        if drive is not None:
             commands.append(
                 TrainControlCommand(
                     train_id=train_id,
-                    payload=TrainControl(cab_id=cab_id, drive_demand=drive_demand),
+                    payload=TrainControl(cab_id=cab, drive_demand=drive),
                 )
             )
         if door is not None:
@@ -227,7 +227,7 @@ class AtpManager:
                     train_id=train_id,
                     payload=EquipmentControlRequest(
                         equipment_type="stcs_atp",
-                        cab_id=cab_id,
+                        cab_id=cab,
                         command=atp_signal,
                     ),
                 )

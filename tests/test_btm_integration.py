@@ -1,4 +1,4 @@
-"""Phase 3.2 acceptance tests — end-to-end BTM delivery to an ATP client (atp-api.md §3.1).
+"""Phase 3.2 acceptance tests — end-to-end BTM delivery to an ATP client (obs-api.md §3.1).
 
 A BTM payload injected through the equipment endpoint appears in the target
 cab's ``TRAIN_STATE`` equipment snapshot; the payload stays opaque to the
@@ -78,8 +78,8 @@ async def _await_ready(c, ready_count: int = 1) -> None:
 def _btm_state(message: dict, cab_id: int) -> dict:
     return next(
         item["state"]
-        for item in message.get("equipment", [])
-        if item.get("type") == "btm" and item.get("cab_id") == cab_id
+        for item in message.get("equipments", [])
+        if item.get("type") == "btm" and item.get("cab") == cab_id
     )
 
 
@@ -93,10 +93,10 @@ async def _next_train_state_with_btm(
                 continue
             entries = [
                 item
-                for item in message.get("equipment", [])
-                if item.get("type") == "btm" and item.get("cab_id") == cab_id
+                for item in message.get("equipments", [])
+                if item.get("type") == "btm" and item.get("cab") == cab_id
             ]
-            if entries and entries[0]["state"].get("payload_b64") == payload_b64:
+            if entries and entries[0]["state"].get("b64") == payload_b64:
                 return message
 
     return await asyncio.wait_for(_poll(), timeout)
@@ -115,10 +115,10 @@ async def test_btm_delivery_is_embedded_in_train_state() -> None:
 
             message = await _next_train_state_with_btm(server, 1, data)
             btm = _btm_state(message, 1)
-            assert btm["payload_b64"] == data
-            assert btm["received_count"] == 1
-            assert "cab_id" not in btm and "key" not in message["equipment"][0]
-            assert base64.b64decode(btm["payload_b64"], validate=True) == PAYLOAD
+            assert btm["b64"] == data
+            assert btm["cnt"] == 1
+            assert "cab_id" not in btm and "key" not in message["equipments"][0]
+            assert base64.b64decode(btm["b64"], validate=True) == PAYLOAD
 
             await _no_more(server, "btm_rx")
 
@@ -127,8 +127,8 @@ async def test_btm_delivery_is_embedded_in_train_state() -> None:
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 2, other)
             btm = _btm_state(message, 2)
-            assert btm["payload_b64"] == other
-            assert base64.b64decode(btm["payload_b64"]) == b"\xde\xad\xbe\xef"
+            assert btm["b64"] == other
+            assert base64.b64decode(btm["b64"]) == b"\xde\xad\xbe\xef"
     finally:
         await server.stop()
 
@@ -149,7 +149,7 @@ async def test_reset_resyncs_without_replaying_old_payload() -> None:
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 1, data)
             btm = _btm_state(message, 1)
-            assert btm["payload_b64"] == data
+            assert btm["b64"] == data
             await _no_more(server, "btm_rx")
     finally:
         await server.stop()
@@ -219,14 +219,14 @@ async def test_telegram_json_is_encoded_and_delivered_to_atp(
 
             message = await _next_train_state_with_btm(server, 1, expected_b64)
             btm = _btm_state(message, 1)
-            assert base64.b64decode(btm["payload_b64"]).hex() == TELEGRAM_41_HEX
+            assert base64.b64decode(btm["b64"]).hex() == TELEGRAM_41_HEX
 
             other = base64.b64encode(b"\x01").decode("ascii")
             r = await c.post("/api/trains/TRAIN001/equipment/btm_2", json={"data": other})
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 2, other)
             btm = _btm_state(message, 2)
-            assert btm["payload_b64"] == other
+            assert btm["b64"] == other
     finally:
         await server.stop()
 

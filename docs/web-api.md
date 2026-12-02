@@ -64,10 +64,11 @@ commands:
     { "type": "driving_system", "key": "driving_1", "cab_id": 1, "state": { "cab_id": 1, "facing": "forward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
     { "type": "driving_system", "key": "driving_2", "cab_id": 2, "state": { "cab_id": 2, "facing": "backward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
     { "type": "switch_box", "key": "switch_box_1", "cab_id": 1, "state": { "cab_id": 1, "position": "c2", "c2_authorized": false, "cbtc_authorized": false } },
-    { "type": "stcs_atp_duo", "key": "stcs_atp_duo_1", "cab_id": 1, "state": {
+    { "type": "obs_stcs_atp_duo", "key": "obs_stcs_atp_duo_1", "cab_id": 1, "state": {
         "last_command": null,
         "last_command_time": null,
         "train_out_signal": "110110000000000000000000000000",
+        "analogue_out": [0.0, 0.0],
         "train_in_states": [ { "name": "emergency_brake_1", "value": false, "blockable": false, "blocked": false } ],
         "train_out_states": [ { "name": "emergency_brake_1_inner_feedback", "value": true, "blockable": true, "blocked": false } ]
     } }
@@ -111,7 +112,7 @@ Runs the core. Idempotent while already running. Body: none.
 
 ### GET /api/atp/status
 
-Read-only view of each configured A-Train ATP listener (atp-api.md §6.2).
+Read-only view of each configured A-Train ATP listener (obs-api.md §6.2).
 `connections` is empty when no ATP listeners are configured. Channels carry
 no cab binding, so entries name the local listener address and current number
 of connected ATP clients.
@@ -260,17 +261,18 @@ with the component's error message on invalid input.
 
 | Field         | Type               | Used by                    | Notes                                                        |
 | ------------- | ------------------ | -------------------------- | ------------------------------------------------------------ |
-| `command`   | string             | `door`, `stcs_atp_duo_<cab_id>` | `"open"` / `"close"`; STCS ATP command. |
-| `train_out_signal` | string      | `stcs_atp_duo_<cab_id>` | train→ATP bit assertion (`"0"`/`"1"` string, bit meanings in atp-api.md §4.2); positions beyond the string keep their value. |
-| `train_in_signals` | object      | `stcs_atp_duo_<cab_id>` | Sparse ATP→train updates, e.g. `{"turnback_activation": true}`; omitted names keep their value. Does not change `last_command`. |
-| `train_out_signals` | object     | `stcs_atp_duo_<cab_id>` | Sparse train→ATP updates by signal name; omitted names keep their value. Derived outputs must be blocked in this request or already blocked. |
-| `block`           | array of string | `stcs_atp_duo_<cab_id>` | Freeze this instance's internal derivation of the named derived train-out signals; while blocked a bit keeps its last value and a `train_out_signal` assertion on it sticks. Unknown or non-derived names → 400, all-or-nothing. |
-| `unblock`         | array of string | `stcs_atp_duo_<cab_id>` | Resume derivation of the named signals; the bit self-heals to derived state on the same application. |
+| `command`   | string             | `door`, `obs_stcs_atp_duo_<cab_id>` | `"open"` / `"close"`; STCS ATP command. |
+| `train_out_signal` | string      | `obs_stcs_atp_duo_<cab_id>` | train→ATP bit assertion (`"0"`/`"1"` string, bit meanings in obs-api.md §4.2); positions beyond the string keep their value. |
+| `train_in_signals` | object      | `obs_stcs_atp_duo_<cab_id>` | Sparse ATP→train updates, e.g. `{"turnback_activation": true}`; omitted names keep their value. Does not change `last_command`. |
+| `train_out_signals` | object     | `obs_stcs_atp_duo_<cab_id>` | Sparse train→ATP updates by signal name; omitted names keep their value. Derived outputs must be blocked in this request or already blocked. |
+| `block`           | array of string | `obs_stcs_atp_duo_<cab_id>` | Freeze this instance's internal derivation of the named derived train-out signals; while blocked a bit keeps its last value and a `train_out_signal` assertion on it sticks. Unknown or non-derived names → 400, all-or-nothing. |
+| `analogue_out` | object (int keys, finite number values) | `obs_stcs_atp_duo_<cab_id>` | Sparse `{channel index: value}` writes onto the numeric feedback array; omitted channels keep their value. Indices beyond the instance's `analogue_channels` or non-finite values → 400. Re-zeroed by `simulation/reset`. |
+| `unblock`         | array of string | `obs_stcs_atp_duo_<cab_id>` | Resume derivation of the named signals; the bit self-heals to derived state on the same application. |
 | `system_switch`   | string          | `switch_box_<cab_id>` | Box position `"c2"` / `"auto"` / `"cbtc"`; mirrored one-hot into that cab's STCS ATP `system_switch_*` bits. |
 | `c2_authorized`   | boolean         | `switch_box_<cab_id>` | Sets the box's C2 authorization state. It does not change the physical selector position. |
 | `cbtc_authorized` | boolean         | `switch_box_<cab_id>` | Sets the box's CBTC authorization state. It does not change the physical selector position. |
 | `cab_id`    | integer            | optional consistency check | Target cab, when applicable. |
-| `data`      | string             | `btm_1`, `btm_2` | Base64 opaque payload (atp-api.md §3.2); invalid base64 → 400. |
+| `data`      | string             | `btm_1`, `btm_2` | Base64 opaque payload (obs-api.md §3.2); invalid base64 → 400. |
 | `telegram`  | object             | `btm_1`, `btm_2` | Complete JSON CTCS balise telegram encoded exactly as supplied (btm-telegram.md); mutually exclusive with `data`. |
 | `mode`      | string             | `driving_1`, `driving_2`  | Driving-system mode handle: `"traction"` / `"off"` / `"brake"`. |
 | `direction` | string             | `driving_1`, `driving_2`  | Driving-system direction handle: `"forward"` / `"off"` / `"backward"` (cab-relative). |
@@ -304,7 +306,7 @@ same payload encoded as base64. Other equipment requests return the normal
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `left_door`, `right_door` | `command` `"open"` / `"close"` sets the selected door state. |
 | `btm_1`, `btm_2` | Delivers opaque `data` to that BTM instance. |
-| `stcs_atp_duo_1`, `stcs_atp_duo_2` | `command` is recorded as `last_command` on the addressed cab's STCS Duo instance, together with the wall-clock time of arrival as `last_command_time`. `train_in_signals` and `train_out_signals` apply sparse, named updates without changing omitted bits; train-in updates do not update `last_command`. An update to a derived train-out signal is accepted only while blocked. Bulk `train_out_signal` asserts train→ATP bits; derived feedbacks (brake feedbacks and sleep) and real-state mirrors (cab/key activation, door, driving-handle, switch-box position, and the four `c2_control_state_*` bits on a cab with a fitted switch box) are re-established and reject the override, while operator-owned signals (buttons, panel states, and those four bits on a cab without a switch box) take manual assertions as given. `block` freezes the simulator's derivation of named *derived* signals (snapshot rows with `blockable: true`): while blocked such a bit keeps its last value, manual updates stick, and ATP-side reactions to input bits are unaffected. `unblock` resumes derivation; the bit self-heals on the same application. Unknown signal names and non-blockable names in `block`/`unblock` are rejected 400, all-or-nothing. |
+| `obs_stcs_atp_duo_1`, `obs_stcs_atp_duo_2` | `command` is recorded as `last_command` on the addressed cab's STCS Duo instance, together with the wall-clock time of arrival as `last_command_time`. `train_in_signals` and `train_out_signals` apply sparse, named updates without changing omitted bits; train-in updates do not update `last_command`. An update to a derived train-out signal is accepted only while blocked. Bulk `train_out_signal` asserts train→ATP bits; derived feedbacks (brake feedbacks and sleep) and real-state mirrors (cab/key activation, door, driving-handle, switch-box position, and the four `c2_control_state_*` bits on a cab with a fitted switch box) are re-established and reject the override, while operator-owned signals (buttons, panel states, and those four bits on a cab without a switch box) take manual assertions as given. `block` freezes the simulator's derivation of named *derived* signals (snapshot rows with `blockable: true`): while blocked such a bit keeps its last value, manual updates stick, and ATP-side reactions to input bits are unaffected. `unblock` resumes derivation; the bit self-heals on the same application. Unknown signal names and non-blockable names in `block`/`unblock` are rejected 400, all-or-nothing. |
 | `driving_1`, `driving_2` | In `manual` control mode, sets any subset of the three driver-room handles (no interlocks; each position is independently settable). A legacy request containing `mode`, `direction`, or `acceleration` without `control_mode` selects manual mode. While a cab's handle `mode` is `"traction"` or `"brake"`, that driving system **overwrites** the legacy `drive_demand` lever for every step. Any other `control_mode` arms a registered speed-planning control law — `hold_speed` tracks a signed `target_speed` setpoint, and `stopping_envelope` drives to the absolute `target_position` ahead of the cab's facing, slowing under a stopping-speed envelope, with `max_speed` as a cap, `speed_gain` as its configurable proportional speed-tracking gain (default `4.0` 1/s), and a 0.05 m arrival tolerance. A target behind the facing is accepted but not pursued: the law demands zero speed, braking to a stop and holding neutral, and never reverses, including after overshooting. A law is armed with its required targets; omitted optional parameters use the law's declared defaults. A follow-up request carrying only that law's targets (no `control_mode`) updates them in place, and targets belonging to no armed law are rejected 400. Automatic control updates effective handles before each physics step; while moving, the direction handle follows the train's travel direction relative to the cab, including during braking and speed holding. At standstill, it is off unless traction is being applied to start in a direction. `manual_*` snapshot fields retain the operator's stored handles. The snapshot publishes `law` (the currently armed control law, `null` in manual mode) and `control_options` — manual plus every registered law as `{value, label, targets}` — so clients build the control list and its fields from published state instead of a hard-coded copy. |
 | `switch_box_<cab>` | `system_switch` sets the cab's system-selection box to `"c2"`, `"auto"`, or `"cbtc"` (reset returns it to `"c2"`); the selected physical position is mirrored one-hot to STCS ATP, including `system_switch_auto` while set to `"auto"`. The four `c2_control_state_*` bits assert the C2 pair in C2 position, the CBTC pair in CBTC position, and in AUTO assert a pair only when its authorization is exclusively true; equal authorization values in AUTO set all four low. `c2_authorized` and `cbtc_authorized` are independent authorization states and do not alter the selector position. `cbtc_authorized` can be set through this equipment endpoint or the CBTC switch-logic WebSocket (`/ws/cbtc`). The matching STCS ATP instance feeds `c2_authorized` back to the box when its ATP input signal is true. On a cab with no fitted box the switch bits remain plain operator-asserted panel bits. |
 
@@ -331,8 +333,8 @@ intent `source` (equipment key or `cab_<id>` broadcast source) reaching a
 `target` (equipment key or `"train"`). A cut wire is **stale, not zeroed**:
 the recipient keeps its last delivered value until the wire is restored,
 and restores self-heal on the next delivery (§3.7). Grouped feedback fans
-out per physical wire: cutting `left_door -> stcs_atp_duo_1` leaves
-`left_door -> stcs_atp_duo_2` live. `reset()` clears all cuts. The current
+out per physical wire: cutting `left_door -> obs_stcs_atp_duo_1` leaves
+`left_door -> obs_stcs_atp_duo_2` live. `reset()` clears all cuts. The current
 cut set is reported in every train snapshot as `link_cuts`.
 
 | Method & Path                                          | Body / params                                   | Meaning                                |
@@ -347,11 +349,11 @@ cut set is reported in every train snapshot as `link_cuts`.
 POST /api/trains/TRAIN001/links/cut
 Content-Type: application/json
 
-{ "source": "left_door", "target": "stcs_atp_duo_1" }
+{ "source": "left_door", "target": "obs_stcs_atp_duo_1" }
 ```
 
 ```http
-DELETE /api/trains/TRAIN001/links/cut?source=left_door&target=stcs_atp_duo_1
+DELETE /api/trains/TRAIN001/links/cut?source=left_door&target=obs_stcs_atp_duo_1
 ```
 
 **Response 200**: `TrainResponse` reflecting the updated set.
@@ -390,10 +392,11 @@ by equipment type (§3.5).
     { "type": "door", "key": "right_door", "state": { "state": "closed" } },
     { "type": "btm", "key": "btm_1", "state": { "cab_id": 1, "payload_b64": null, "received_count": 0 } },
     { "type": "driving_system", "key": "driving_1", "state": { "cab_id": 1, "facing": "forward", "mode": "off", "direction": "off", "acceleration": 0.0 } },
-    { "type": "stcs_atp_duo", "key": "stcs_atp_duo_1", "state": {
+    { "type": "obs_stcs_atp_duo", "key": "obs_stcs_atp_duo_1", "state": {
         "last_command": null,
         "last_command_time": null,
         "train_out_signal": "110110000000000000000000000000",
+        "analogue_out": [0.0, 0.0],
         "train_in_states": [ { "name": "emergency_brake_1", "value": false, "blockable": false, "blocked": false } ],
         "train_out_states": [ { "name": "emergency_brake_1_inner_feedback", "value": true, "blockable": true, "blocked": false } ]
     } }
@@ -423,14 +426,17 @@ by equipment type (§3.5).
 | `key` | string | Unique equipment instance key. |
 | `state` | object | Type-specific state. |
 
-**`stcs_atp_duo_<cab_id>` state**: each configured cab has its own STCS Duo instance.
+**`obs_stcs_atp_duo_<cab_id>` state**: each configured cab has its own STCS Duo instance.
 `last_command` is the raw ATP bit string (null until the first `atp_signal` on
 that cab); `last_command_time` is the wall-clock time in POSIX seconds (UTC)
 at which the core applied that command (null until the first command, cleared
 by reset); `train_in_states` and `train_out_states` are every
 decoded signal as `{name, value, blockable, blocked}` in bit order (17 train-in, 30 train-out;
-names and meanings in atp-api.md §4.2); `train_out_signal` is the train-out
-state as one bit string. Each signal row's `blockable` is true exactly for the six train-out
+names and meanings in obs-api.md §4.2); `train_out_signal` is the train-out
+state as one bit string; `analogue_out` is the numeric feedback array whose
+length is the instance's `analogue_channels` train-config parameter
+(default 0), zero at startup; channels are written sparsely through the
+`analogue_out` request field and re-zeroed by `simulation/reset`. Each signal row's `blockable` is true exactly for the six train-out
 signals whose value STCS derives from other signals it holds — the four brake
 feedback rows, `turnback_activation_feedback`, and `sleep_signal` — and `blocked` reports the active freeze set through `block`/`unblock`
 (cleared by `simulation/reset`). Every other row — train-in bits, asserted
@@ -438,7 +444,7 @@ real-state mirrors (door, cab/key, driving-handle, switch-box, and the four
 `c2_control_state_*` rows when a switch box is fitted), and operator-owned
 panel signals including those four rows on cabs without a switch box — is
 `blockable: false`; freeze an asserted
-mirror with its `source -> stcs_atp_duo_<cab>` link cut (stale, not zeroed)
+mirror with its `source -> obs_stcs_atp_duo_<cab>` link cut (stale, not zeroed)
 rather than with `block`. `door_state_1` / `door_state_2` mirror the
 `left_door` / `right_door` open state. `direction_handle_forward_1` and
 `direction_handle_forward_2` are duplicate bit wires of one
@@ -511,7 +517,7 @@ Malformed JSON, unexpected message types, or invalid fields close with code
 The equipment model is flat in every REST and WebSocket response. `equipment`
 is an array of entries shaped as `{ "type": string, "key": string, "state":
 object }`. The key uniquely identifies one instance, for example
-`left_door`, `right_door`, `btm_1`, `driving_1`, or `stcs_atp_duo_1`. Equipment
+`left_door`, `right_door`, `btm_1`, `driving_1`, or `obs_stcs_atp_duo_1`. Equipment
 commands address that instance directly through
 `/api/trains/{train_id}/equipment/{key}`; there is no implicit
 type grouping or slot field.
@@ -556,4 +562,4 @@ Planned in `docs/architectural.md` §5.2 but absent from the current routes:
 - `POST /api/signals/{id}` (linear-track signals, Phase 3+).
 - The earlier `POST /api/btm/inject` proposal is superseded by the generic
   `POST /api/trains/{train_id}/equipment/btm`.
-- The ATP-side TCP/NDJSON protocol (`atp-api.md`) is separate from this HTTP API.
+- The ATP-side TCP/NDJSON protocol (`obs-api.md`) is separate from this HTTP API.

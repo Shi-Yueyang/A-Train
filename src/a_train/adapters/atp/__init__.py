@@ -1,4 +1,4 @@
-"""ATP adapter public exports (docs/atp-api.md)."""
+"""ATP adapter public exports (docs/obs-api.md)."""
 
 from __future__ import annotations
 

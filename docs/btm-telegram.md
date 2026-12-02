@@ -40,7 +40,7 @@ protocol) keeps treating the payload as opaque bytes (architectural.md §7.3).
   the simulation state is unchanged.
 - On success the encoded bytes are delivered exactly like a `data` payload:
   `payload_b64` in the equipment snapshot and in the next `TRAIN_STATE`
-  (atp-api.md §3.1).
+  (obs-api.md §3.1).
 - The raw `data` base64 field remains the authoritative escape hatch for
   test vectors, vendor formats, or anything this encoder cannot express.
 

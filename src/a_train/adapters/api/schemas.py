@@ -73,7 +73,7 @@ class EquipmentSetRequest(BaseModel):
     )
     cab_id: int | None = Field(default=None, description="Optional cab identity check.")
     data: str | None = Field(
-        default=None, description="Base64-encoded opaque payload (btm, atp-api.md §3.2)."
+        default=None, description="Base64-encoded opaque payload (btm, obs-api.md §3.2)."
     )
     telegram: dict | None = Field(
         default=None,
@@ -139,6 +139,12 @@ class EquipmentSetRequest(BaseModel):
         description="STCS ATP: resume derivation of these signals (self-heals on the "
         "next recompute).",
     )
+    analogue_out: dict[int, float] | None = Field(
+        default=None,
+        description="STCS ATP: sparse {channel index: value} writes onto the numeric "
+        "feedback array; omitted channels keep their value. Finite numbers only; "
+        "indices must be within the instance's analogue_channels.",
+    )
 
 
 class CabResponse(BaseModel):
@@ -189,7 +195,7 @@ class TrainsResponse(BaseModel):
 
 
 class AtpConnectionResponse(BaseModel):
-    """One A-Train ATP listener state (atp-api.md §6.2)."""
+    """One A-Train ATP listener state (obs-api.md §6.2)."""
 
     host: str
     port: int

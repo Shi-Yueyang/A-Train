@@ -1,4 +1,4 @@
-"""One accepted ATP TCP connection carrying NDJSON messages."""
+"""One accepted OBS TCP connection carrying NDJSON messages."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .protocol import encode_message, make_train_state
 
 
 class AtpConnection:
-    """An accepted ATP peer; the simulator owns the listening socket."""
+    """An accepted OBS peer; the simulator owns the listening socket."""
 
     def __init__(self, writer: asyncio.StreamWriter) -> None:
         self._writer = writer
@@ -25,7 +25,7 @@ class AtpConnection:
 
     @property
     def ident(self) -> str:
-        return f"ATP {self.host}:{self.port}"
+        return f"OBS {self.host}:{self.port}"
 
     def send_message(self, message: Mapping[str, Any]) -> bool:
         if not self.ready:

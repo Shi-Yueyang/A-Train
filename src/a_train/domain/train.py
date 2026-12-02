@@ -87,6 +87,8 @@ class EquipmentControlRequest:
       unless their derivation is blocked.
     - ``stcs_atp`` ``block``/``unblock``: freeze or resume this instance's
       internal derivation of the named derived train-out signals.
+    - ``stcs_atp`` ``analogue_out``: sparse ``{channel: value}`` writes onto
+      the numeric feedback array; omitted channels keep their value.
         - ``switch_box``: ``system_switch`` is the box position ``"c2"`,
             ``"auto"``, or ``"cbtc"``; ``c2_authorized`` and ``cbtc_authorized``
             set the box's boolean authorization state.
@@ -118,6 +120,7 @@ class EquipmentControlRequest:
     system_switch: str | None = None
     c2_authorized: bool | None = None
     cbtc_authorized: bool | None = None
+    analogue_out: dict[int, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +158,6 @@ class TrainConfig:
     max_decel: float
     initial_position: float = 0.0
     initial_speed: float = 0.0
-    initial_door_state: str = "closed"
     cab_facings: dict[int, int] | None = None
     equipment_configs: tuple[EquipmentConfig, ...] | None = None
 
@@ -183,8 +185,6 @@ class TrainConfig:
             raise ValueError("max_traction_accel must be a positive finite number")
         if not is_positive_finite(self.max_decel):
             raise ValueError("max_decel must be a positive finite number")
-        if self.initial_door_state not in ("open", "closed"):
-            raise ValueError("initial_door_state must be 'open' or 'closed'")
         if self.cab_facings is None:
             # Real driver rooms: the first cab faces track-increasing, the
             # other faces the opposite way.
@@ -223,7 +223,7 @@ class TrainConfig:
                     ]
                     + [
                         EquipmentConfig(
-                            "stcs_atp_duo", f"stcs_atp_duo_{cab_id}", {"cab_id": cab_id}
+                            "obs_stcs_atp_duo", f"obs_stcs_atp_duo_{cab_id}", {"cab_id": cab_id}
                         )
                         for cab_id in self.cab_ids
                     ]
@@ -249,7 +249,6 @@ class Train:
         # TrainConfig guarantees a fully populated equipment_configs. The
         # context carries train-scope values; params override per instance.
         ctx = EquipmentContext(
-            initial_door_state=config.initial_door_state,
             cab_facings=config.cab_facings,
         )
         self._equipment: dict[str, Equipment[Any]] = {
@@ -281,7 +280,7 @@ class Train:
             cab_id: cab_id == config.initial_active_cab for cab_id in config.cab_ids
         }
         self._cab_key = {cab_id: cab_id in config.initial_key_cabs for cab_id in config.cab_ids}
-        # Sync observer equipment (e.g. door feedback into stcs_atp_duo) with the
+        # Sync observer equipment (e.g. door feedback into obs_stcs_atp_duo) with the
         # configured initial state before the first snapshot is taken.
         self._resolve_all_intents()
 
@@ -441,10 +440,11 @@ class Train:
                 and command.train_out_signals is None
                 and command.block is None
                 and command.unblock is None
+                and command.analogue_out is None
             ):
                 raise ValueError(
                     "stcs_atp requires a command, signal update, train_out_signal, "
-                    "or block/unblock signals"
+                    "block/unblock signals, or analogue_out"
                 )
             return StcsAtpControl(
                 command=command.command,
@@ -453,6 +453,7 @@ class Train:
                 train_out_signals=command.train_out_signals,
                 block=command.block,
                 unblock=command.unblock,
+                analogue_out=command.analogue_out,
             )
         if isinstance(equipment, SwitchBox):
             if (

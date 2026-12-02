@@ -307,7 +307,7 @@ function renderTrainState() {
   setLiveText(pre, lines.join("\n"));
 
   const isStcsAtp = (entry) =>
-    entry.type === "stcs_atp_duo" || entry.type === "stcs_atp_solo";
+    entry.type === "obs_stcs_atp_duo" || entry.type === "obs_stcs_atp_solo";
   renderStcs(stcsEl, equipment.filter(isStcsAtp));
   renderEquipment(equipmentEl, equipment.filter((entry) => !isStcsAtp(entry)));
   syncSlider("drive", sel.drive_demand);
@@ -1066,7 +1066,7 @@ function buildStcsCard(entry) {
   card.dataset.key = entry.key;
 
   const heading = document.createElement("h3");
-  const cabMatch = /^stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
+  const cabMatch = /^obs_stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
   const cabLabel = cabMatch ? `Cab ${cabMatch[1]}` : "Cab —";
   heading.textContent = entry.key;
   card.appendChild(heading);
@@ -1110,6 +1110,11 @@ function buildStcsCard(entry) {
   signalInputs.append(inField, outField);
   card.appendChild(signalInputs);
 
+  const analogueHost = document.createElement("div");
+  analogueHost.className = "stcs-analogue";
+  analogueHost.dataset.count = "0";
+  card.appendChild(analogueHost);
+
   const actions = document.createElement("div");
   actions.className = "controls stcs-actions";
   const reset = document.createElement("button");
@@ -1133,13 +1138,66 @@ function buildStcsCard(entry) {
     tables.push(tableHost);
   }
   card.appendChild(columns);
-  card.widgets = { raw, tables };
+  card.widgets = { raw, tables, analogueHost, analogueInputs: [] };
   return card;
+}
+
+let analogueEditorSeq = 0;
+
+function syncAnalogueEditor(widgets, key, values) {
+  const host = widgets.analogueHost;
+  const list = Array.isArray(values) ? values : [];
+  if (!list.length) {
+    if (host.dataset.count !== "0") {
+      host.replaceChildren();
+      host.dataset.count = "0";
+      widgets.analogueInputs = [];
+    }
+    return;
+  }
+  if (host.dataset.count !== String(list.length)) {
+    analogueEditorSeq += 1;
+    const inputs = list.map((value, index) => {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "any";
+      input.value = String(value);
+      input.setAttribute("aria-label", `${key} analogue channel ${index}`);
+      return input;
+    });
+    const send = document.createElement("button");
+    send.textContent = "Send analogue";
+    send.onclick = () => {
+      const updates = {};
+      inputs.forEach((input, index) => {
+        const text = input.value.trim();
+        if (text === "") return;
+        const parsed = Number(text);
+        if (Number.isFinite(parsed)) updates[index] = parsed;
+      });
+      if (Object.keys(updates).length) {
+        postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, {
+          analogue_out: updates,
+        });
+      }
+    };
+    host.replaceChildren(
+      labeled("Analogue out", document.createTextNode("")),
+      ...inputs.map((input, index) => labeled(`ch ${index}`, input)),
+      send
+    );
+    host.dataset.count = String(list.length);
+    widgets.analogueInputs = inputs;
+    return;
+  }
+  widgets.analogueInputs.forEach((input, index) => {
+    if (document.activeElement !== input) input.value = String(list[index]);
+  });
 }
 
 function updateStcsCard(card, entry) {
   const stcs = entry.state || {};
-  const cabMatch = /^stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
+  const cabMatch = /^obs_stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
   const cabLabel = cabMatch ? `Cab ${cabMatch[1]}` : "Cab —";
   const commandAt =
     typeof stcs.last_command_time === "number"
@@ -1149,6 +1207,7 @@ function updateStcsCard(card, entry) {
     card.widgets.raw,
     `${cabLabel} · last ATP command: ${stcs.last_command ?? "—"}${commandAt} · train-out signal: ${stcs.train_out_signal || "—"}`
   );
+  syncAnalogueEditor(card.widgets, entry.key, stcs.analogue_out);
 
   const setBlocked = (name, blocked) =>
     postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}`,

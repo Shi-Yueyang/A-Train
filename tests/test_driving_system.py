@@ -1,4 +1,4 @@
-"""Driving-system equipment through the public API (§3.5, web-api.md, atp-api.md §3.1).
+"""Driving-system equipment through the public API (§3.5, web-api.md, obs-api.md §3.1).
 
 The driver-room equipment owns three handles (mode, direction, acceleration),
 maps them through the cab's track facing into a train-target intent, and
@@ -55,7 +55,7 @@ def _equipment(snap: dict, key: str) -> dict:
 
 
 def _out_bits(snap: dict, cab: int = 1) -> dict[str, bool]:
-    atp = _equipment(snap, f"stcs_atp_duo_{cab}")
+    atp = _equipment(snap, f"obs_stcs_atp_duo_{cab}")
     return {s["name"]: s["value"] for s in atp["state"]["train_out_states"]}
 
 

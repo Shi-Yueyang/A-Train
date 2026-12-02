@@ -231,6 +231,7 @@ async def set_equipment(
         cbtc_authorized=body.cbtc_authorized,
         block=tuple(body.block) if body.block is not None else None,
         unblock=tuple(body.unblock) if body.unblock is not None else None,
+        analogue_out=body.analogue_out,
     )
     response = await _train_command_response(
         core, train_id, EquipmentCommand(train_id=train_id, payload=payload)

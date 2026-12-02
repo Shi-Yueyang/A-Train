@@ -1,10 +1,15 @@
-"""NDJSON framing and protocol message validation (atp-api.md §1.2, §5).
+"""NDJSON framing and protocol message validation (obs-api.md §1.2, §5).
 
 The protocol uses TCP + NDJSON (one JSON object per line). TCP provides the
 transport; the newline provides application-level message framing. There is
 no handshake message: the channel is live the moment TCP opens. Builders and
-validators cover cyclic ``TRAIN_STATE`` (atp-api.md §3.1), inbound
-``ATP_COMMAND`` (atp-api.md §4.1), and ``ERROR`` reporting (§5).
+validators cover cyclic ``TRAIN_STATE`` (obs-api.md §3.1), inbound
+``OBS_COMMAND`` (obs-api.md §4.1), and ``ERROR`` reporting (§5).
+
+Wire field names are the compact OBS schema: kinematics carry their unit in
+the name (``v_mps``, ``a_mps2``, ``x_m``), equipment entries are addressed by
+``(type, cab)``, and each equipment ``state`` is filtered to the fields the
+observer consumes (obs-api.md §3.1).
 """
 
 from __future__ import annotations
@@ -34,10 +39,10 @@ def encode_message(message: Mapping[str, Any]) -> bytes:
     return (json.dumps(dict(message)) + "\n").encode("utf-8")
 
 
-# -- Outbound message builders (atp-api.md §3, §5) -------------------------------
+# -- Outbound message builders (obs-api.md §3, §5) -------------------------------
 
 
-_ATP_EQUIPMENT_TYPES = ("btm", "stcs_atp")
+_OBS_EQUIPMENT_TYPES = ("btm", "obs_stcs_atp")
 
 
 def _serialize_equipment_state(value: object) -> object:
@@ -55,43 +60,46 @@ def _serialize_equipment_state(value: object) -> object:
     return value
 
 
-def _is_atp_equipment(entry: Any) -> bool:
-    """ATP sees only BTM and STCS ATP equipment (atp-api.md §3)."""
+def _is_obs_equipment(entry: Any) -> bool:
+    """OBS sees only BTM and STCS ATP equipment (obs-api.md §3)."""
 
     eq_type = getattr(entry, "type", None)
-    return isinstance(eq_type, str) and eq_type.startswith(_ATP_EQUIPMENT_TYPES)
+    return isinstance(eq_type, str) and eq_type.startswith(_OBS_EQUIPMENT_TYPES)
 
 
-def _atp_equipment_entry(entry: Any) -> dict[str, Any]:
-    """One wire entry addressed by ``(type, cab_id)``; internal keys stay home."""
+def _obs_equipment_entry(entry: Any) -> dict[str, Any]:
+    """One wire entry addressed by ``(type, cab)``; internal keys stay home."""
 
     state = _serialize_equipment_state(entry.state)
-    if isinstance(state, dict):
-        state.pop("cab_id", None)
-        if entry.type.startswith("stcs_atp"):
-            # ATP receives only the feedback line; the raw command and named
-            # state maps stay in REST/WebSocket (atp-api.md §3.1).
-            state = {"train_out_signal": state["train_out_signal"]}
-    return {"type": entry.type, "cab_id": entry.cab_id, "state": state}
+    if entry.type == "btm":
+        wire_state = {"b64": state["payload_b64"], "cnt": state["received_count"]}
+    else:
+        # STCS ATP ships only the feedback lines to OBS; the raw command and
+        # named state maps stay in REST/WebSocket (obs-api.md §3.1).
+        wire_state = {
+            "digital_out": state["train_out_signal"],
+            "analogue_out": list(state["analogue_out"]),
+        }
+    return {"type": entry.type, "cab": entry.cab_id, "state": wire_state}
 
 
 def make_train_state(train: Any) -> dict[str, Any]:
-    """One whole-train ``TRAIN_STATE`` line from a train snapshot (atp-api.md §3.1)."""
+    """One whole-train ``TRAIN_STATE`` line from a train snapshot (obs-api.md §3.1)."""
 
     message: dict[str, Any] = {
         "type": "train_state",
-        "speed": train.speed,
-        "acceleration": train.acceleration,
-        "position": train.position,
-        "direction": train.direction,
+        "v_mps": train.speed,
+        "a_mps2": train.acceleration,
+        "x_m": train.position,
+        "dir": train.direction,
     }
     equipment = [
-        _atp_equipment_entry(item)
+        _obs_equipment_entry(item)
         for item in getattr(train, "equipment", ())
-        if _is_atp_equipment(item)
+        if _is_obs_equipment(item)
     ]
     if equipment:
-        message["equipment"] = equipment
+        message["equipments"] = equipment
     return message
 
 
@@ -102,31 +110,30 @@ def make_error(code: str, detail: str) -> dict[str, Any]:
 # -- Inbound validation ---------------------------------------------------------
 
 
-def parse_atp_command(
+def parse_obs_command(
     message: Mapping[str, Any],
 ) -> tuple[int, float | None, str | None, str | None]:
-    """Validate one ``ATP_COMMAND`` line (atp-api.md §4.1).
+    """Validate one ``OBS_COMMAND`` line (obs-api.md §4.1).
 
-    Returns ``(cab_id, drive_demand, door, atp_signal)``; ``cab_id`` is
-    always set and at least one action is always present. Raises ValueError
-    (reported as ``ERROR`` by the caller, atp-api.md §5) on an invalid or
-    missing payload.
+    Returns ``(cab, drive, door, atp_signal)``; ``cab`` is always set and at
+    least one action is always present. Raises ValueError (reported as
+    ``ERROR`` by the caller, obs-api.md §5) on an invalid or missing payload.
     """
 
     if "train_id" in message:
-        raise ValueError("train_id is not part of the ATP protocol")
+        raise ValueError("train_id is not part of the OBS protocol")
 
-    cab_id = message.get("cab_id")
-    if isinstance(cab_id, bool) or not isinstance(cab_id, int) or cab_id < 1:
-        raise ValueError(f"cab_id is required and must be a positive integer, got {cab_id!r}")
+    cab = message.get("cab")
+    if isinstance(cab, bool) or not isinstance(cab, int) or cab < 1:
+        raise ValueError(f"cab is required and must be a positive integer, got {cab!r}")
 
-    drive_demand = message.get("drive_demand")
-    if drive_demand is not None:
-        if isinstance(drive_demand, bool) or not isinstance(drive_demand, (int, float)):
-            raise ValueError(f"drive_demand must be a number, got {drive_demand!r}")
-        drive_demand = float(drive_demand)
-        if not math.isfinite(drive_demand) or not -1.0 <= drive_demand <= 1.0:
-            raise ValueError("drive_demand must be a finite value in [-1.0, 1.0]")
+    drive = message.get("drive")
+    if drive is not None:
+        if isinstance(drive, bool) or not isinstance(drive, (int, float)):
+            raise ValueError(f"drive must be a number, got {drive!r}")
+        drive = float(drive)
+        if not math.isfinite(drive) or not -1.0 <= drive <= 1.0:
+            raise ValueError("drive must be a finite value in [-1.0, 1.0]")
 
     door = message.get("door")
     if door is not None and door not in ("open", "close"):
@@ -148,6 +155,6 @@ def parse_atp_command(
             )
         atp_signal = normalized
 
-    if drive_demand is None and door is None and atp_signal is None:
-        raise ValueError("atp_command requires drive_demand, door or atp_signal")
-    return cab_id, drive_demand, door, atp_signal
+    if drive is None and door is None and atp_signal is None:
+        raise ValueError("cmd requires drive, door or atp_signal")
+    return cab, drive, door, atp_signal

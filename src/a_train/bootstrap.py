@@ -89,7 +89,7 @@ def _config_from_environment() -> tuple[TrainConfig | None, list[dict[str, Any]]
     """Decode the startup configuration set by the ``run`` command.
 
     Returns ``(train_config | None, atp_endpoints)``; ``(None, [])`` when the
-    environment variable is unset (atp-api.md §6, config.py).
+    environment variable is unset (obs-api.md §6, config.py).
     """
 
     value = os.environ.get(TRAIN_CONFIG_ENV, "")

@@ -1,8 +1,10 @@
-"""End-to-end acceptance for ATP listeners configured at startup (atp-api.md §6.1).
+"""End-to-end acceptance for OBS listeners configured at startup (obs-api.md §6.1).
 
 Only the real boundaries are exercised: the environment-configured app binds
-a listener used by a production-protocol ATP test client, invalid
+a listener used by a production-protocol OBS test client, invalid
 configuration fails startup, and the real CLI run command rejects bad input.
+The startup config is flat: train fields at the top level, listener in
+``obs_host`` as a ``host:port`` string.
 """
 
 from __future__ import annotations
@@ -29,7 +31,6 @@ T1 = TrainConfig(
     initial_position=0.0,
 )
 
-EP1 = {"host": "127.0.0.1", "port": 9101}
 TRAIN_CONFIG = "docs/train.json"
 
 
@@ -42,7 +43,7 @@ def test_run_command_reports_invalid_atp_config_without_starting(
     monkeypatch.setattr("uvicorn.run", boom)
     monkeypatch.delenv(TRAIN_CONFIG_ENV, raising=False)
     config = json.loads(Path(TRAIN_CONFIG).read_text("utf-8"))
-    config["atp"] = [{"host": "127.0.0.1"}]  # missing port
+    config["obs_host"] = "127.0.0.1"  # missing :port
     path = tmp_path / "train.json"
     path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -55,8 +56,7 @@ def test_run_command_reports_invalid_atp_config_without_starting(
 async def test_env_configured_listener_accepts_through_run_wiring(monkeypatch) -> None:
     server = TestAtpServer()
     port = await server.start()
-    endpoint = {**EP1, "port": port}
-    monkeypatch.setenv(TRAIN_CONFIG_ENV, json.dumps({"atp": [endpoint]}))
+    monkeypatch.setenv(TRAIN_CONFIG_ENV, json.dumps({"obs_host": f"127.0.0.1:{port}"}))
     try:
         async with running_app([T1]) as c:
 

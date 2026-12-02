@@ -68,7 +68,7 @@ def _cut_pairs(snap: dict) -> list[tuple[str, str]]:
     return [(cut["source"], cut["target"]) for cut in snap["link_cuts"]]
 
 
-def _out_signal(snap: dict, key: str = "stcs_atp_duo_1") -> str:
+def _out_signal(snap: dict, key: str = "obs_stcs_atp_duo_1") -> str:
     entry = next(e["state"] for e in snap["equipment"] if e["key"] == key)
     return entry["train_out_signal"]
 
@@ -92,14 +92,14 @@ async def test_link_cut_endpoints_validate_and_reveal_state() -> None:
             assert r.status_code == 400, bad
             assert "link" in r.json()["detail"]
 
-        snap = await _cut(c, "left_door", "stcs_atp_duo_1")
-        assert _cut_pairs(snap) == [("left_door", "stcs_atp_duo_1")]
+        snap = await _cut(c, "left_door", "obs_stcs_atp_duo_1")
+        assert _cut_pairs(snap) == [("left_door", "obs_stcs_atp_duo_1")]
 
         # Cutting an already-cut wire and restoring a live wire are both 200 no-ops.
-        snap = await _cut(c, "left_door", "stcs_atp_duo_1")
-        assert _cut_pairs(snap) == [("left_door", "stcs_atp_duo_1")]
+        snap = await _cut(c, "left_door", "obs_stcs_atp_duo_1")
+        assert _cut_pairs(snap) == [("left_door", "obs_stcs_atp_duo_1")]
         snap = await _restore(c, "right_door", "train")
-        assert _cut_pairs(snap) == [("left_door", "stcs_atp_duo_1")]
+        assert _cut_pairs(snap) == [("left_door", "obs_stcs_atp_duo_1")]
 
         # PUT replaces all-or-nothing: one invalid member keeps the old set.
         r = await c.put(
@@ -112,7 +112,7 @@ async def test_link_cut_endpoints_validate_and_reveal_state() -> None:
             },
         )
         assert r.status_code == 400
-        assert _cut_pairs(await _train(c)) == [("left_door", "stcs_atp_duo_1")]
+        assert _cut_pairs(await _train(c)) == [("left_door", "obs_stcs_atp_duo_1")]
 
         snap = await _replace(c, [])
         assert _cut_pairs(snap) == []
@@ -125,19 +125,19 @@ async def test_cut_door_feedback_wire_stales_mirrors_per_physical_link() -> None
     async with running_app([T1]) as c:
         await _manual_start(c)
 
-        await _cut(c, "left_door", "stcs_atp_duo_1")
+        await _cut(c, "left_door", "obs_stcs_atp_duo_1")
         snap = await _command_equipment(c, "left_door", command="open")
 
         # duo_1's wire is cut: its door_state_1 mirror (bit 20) stays stale.
-        assert _out_signal(snap, "stcs_atp_duo_1")[20] == "0"
+        assert _out_signal(snap, "obs_stcs_atp_duo_1")[20] == "0"
         # The parallel physical wire to duo_2 delivers as always.
-        assert _out_signal(snap, "stcs_atp_duo_2")[20] == "1"
+        assert _out_signal(snap, "obs_stcs_atp_duo_2")[20] == "1"
 
         # Restore self-heals on the next delivery over the wire.
-        await _restore(c, "left_door", "stcs_atp_duo_1")
+        await _restore(c, "left_door", "obs_stcs_atp_duo_1")
         snap = await _command_equipment(c, "right_door", command="open")
-        assert _out_signal(snap, "stcs_atp_duo_1")[20] == "1"
-        assert _out_signal(snap, "stcs_atp_duo_1")[21] == "1"
+        assert _out_signal(snap, "obs_stcs_atp_duo_1")[20] == "1"
+        assert _out_signal(snap, "obs_stcs_atp_duo_1")[21] == "1"
 
 
 async def test_cut_driver_to_train_wire_releases_the_legacy_lever() -> None:
@@ -173,17 +173,17 @@ async def test_cut_cab_broadcast_freezes_only_the_blocked_recipient() -> None:
 
         # Activate cab 2 over a cut wire: native state moves, duo_2's
         # cab_activation mirror (bit 4) stays stale.
-        await _cut(c, "cab_2", "stcs_atp_duo_2")
+        await _cut(c, "cab_2", "obs_stcs_atp_duo_2")
         r = await c.post("/api/trains/TRAIN001/commands", json={"cab_id": 2, "active": True})
         assert r.status_code == 200
         snap = r.json()
         assert {cab["cab_id"]: cab["active"] for cab in snap["cabs"]}[2] is True
-        assert _out_signal(snap, "stcs_atp_duo_2")[4] == "0"
+        assert _out_signal(snap, "obs_stcs_atp_duo_2")[4] == "0"
 
         # After the restore the next cab-2 broadcast self-heals both bits.
-        await _restore(c, "cab_2", "stcs_atp_duo_2")
+        await _restore(c, "cab_2", "obs_stcs_atp_duo_2")
         r = await c.post("/api/trains/TRAIN001/commands", json={"cab_id": 2, "key": True})
-        healed = _out_signal(r.json(), "stcs_atp_duo_2")
+        healed = _out_signal(r.json(), "obs_stcs_atp_duo_2")
         assert healed[4] == "1"
         assert healed[17] == "1"  # key_activation (cab 2) now delivered too
 
@@ -196,7 +196,7 @@ async def test_link_cuts_are_visible_on_the_websocket_stream() -> None:
         await _manual_start(c)
         async with ws_connect(c.app, "/ws") as ws:
             await ws.receive_json()  # initial snapshot: no cuts
-            await _cut(c, "left_door", "stcs_atp_duo_1")
+            await _cut(c, "left_door", "obs_stcs_atp_duo_1")
 
             async def _next_with_cuts() -> dict:
                 while True:
@@ -205,7 +205,7 @@ async def test_link_cuts_are_visible_on_the_websocket_stream() -> None:
                         return snap
 
             snap = await _next_with_cuts()
-            assert _cut_pairs(snap["trains"][0]) == [("left_door", "stcs_atp_duo_1")]
+            assert _cut_pairs(snap["trains"][0]) == [("left_door", "obs_stcs_atp_duo_1")]
 
 
 # -- Reset clears the whole cut set ------------------------------------------------
@@ -214,8 +214,8 @@ async def test_link_cuts_are_visible_on_the_websocket_stream() -> None:
 async def test_reset_clears_all_link_cuts() -> None:
     async with running_app([T1]) as c:
         await _manual_start(c)
-        await _cut(c, "left_door", "stcs_atp_duo_1")
-        await _cut(c, "cab_2", "stcs_atp_duo_2")
+        await _cut(c, "left_door", "obs_stcs_atp_duo_1")
+        await _cut(c, "cab_2", "obs_stcs_atp_duo_2")
         assert len(_cut_pairs(await _train(c))) == 2
 
         assert (await c.post("/api/simulation/reset")).status_code == 200
@@ -224,4 +224,4 @@ async def test_reset_clears_all_link_cuts() -> None:
 
         # Wires are live again after reset.
         snap = await _command_equipment(c, "left_door", command="open")
-        assert _out_signal(snap, "stcs_atp_duo_1")[20] == "1"
+        assert _out_signal(snap, "obs_stcs_atp_duo_1")[20] == "1"
