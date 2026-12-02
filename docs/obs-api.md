@@ -427,10 +427,10 @@ request.
 
 ### 6.1 Configuring listeners
 
-Listeners are configured in the flat train configuration file passed to
-`--train-config`, as the top-level `obs_host` string of `host:port` addresses
-for A-Train to bind (`README.md` shows the CLI usage; `config.py` defines
-validation):
+Listeners are configured in the flat startup file given as the single CLI
+argument (`a-train train.json`), as the top-level `obs_host` string of
+`host:port` addresses for A-Train to bind (`README.md` shows the usage;
+`config.py` defines validation):
 
 ```json
 {
@@ -443,7 +443,7 @@ validation):
 ```
 
 ```bash
-python -m a_train run --train-config train.json
+python -m a_train train.json
 ```
 
 - `obs_host` is a `host:port` string; comma-separated parts configure several

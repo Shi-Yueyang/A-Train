@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from a_train import __main__ as cli
-from a_train.config import TRAIN_CONFIG_ENV, ConfigError
+from a_train.config import TRAIN_CONFIG_ENV, ConfigError, startup_config_from_data
 from a_train.domain.train import TrainConfig
 from tests.support.app import running_app
 from tests.support.atp_server import TestAtpServer
@@ -47,10 +47,27 @@ def test_run_command_reports_invalid_atp_config_without_starting(
     path = tmp_path / "train.json"
     path.write_text(json.dumps(config), encoding="utf-8")
 
-    code = cli.main(["run", "--train-config", str(path)])
+    code = cli.main([str(path)])
     assert code == 2
     assert "port" in capsys.readouterr().err
     assert TRAIN_CONFIG_ENV not in os.environ
+
+
+def test_startup_file_carries_server_options(tmp_path) -> None:
+    base = json.loads(Path(TRAIN_CONFIG).read_text("utf-8"))
+
+    server = startup_config_from_data({**base, "web_host": "0.0.0.0:9000", "log_level": "debug"})[2]
+    assert server == {"host": "0.0.0.0", "port": 9000, "reload": False, "log_level": "DEBUG"}
+
+    defaults = startup_config_from_data(base)[2]
+    assert defaults == {"host": "127.0.0.1", "port": 8000, "reload": False, "log_level": "INFO"}
+
+    with pytest.raises(ConfigError, match="log_level"):
+        startup_config_from_data({**base, "log_level": "verbose"})
+    with pytest.raises(ConfigError, match="web_host"):
+        startup_config_from_data({**base, "web_host": "99999"})
+    with pytest.raises(ConfigError, match="reload"):
+        startup_config_from_data({**base, "reload": "yes"})
 
 
 async def test_env_configured_listener_accepts_through_run_wiring(monkeypatch) -> None:

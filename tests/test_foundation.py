@@ -22,17 +22,20 @@ def test_cli_help_documents_run_command() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert "run" in result.stdout
+    assert "TRAIN_JSON" in result.stdout
 
 
-def test_cli_log_level_defaults_to_info_and_accepts_case_insensitive_values() -> None:
+def test_cli_takes_only_the_positional_config_file() -> None:
     parser = cli._build_parser()
 
-    default_args = parser.parse_args(["run", "--train-config", "train.json"])
-    assert default_args.log_level == "INFO"
+    args = parser.parse_args(["my_train.json"])
+    assert args.config == "my_train.json"
 
-    debug_args = parser.parse_args(["run", "--train-config", "train.json", "--log-level", "debug"])
-    assert debug_args.log_level == "DEBUG"
+    # Startup options are config-file fields now, not CLI flags.
+    import pytest
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--host", "0.0.0.0", "my_train.json"])
 
 
 async def test_application_starts_and_stops_cleanly(app_client) -> None:

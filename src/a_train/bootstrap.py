@@ -52,7 +52,7 @@ async def lifespan(
     elif env_config is not None and env_config[0] is not None:
         configs = (env_config[0],)
     else:
-        raise ConfigError("train configuration is required; start with --train-config FILE")
+        raise ConfigError("train configuration is required; start with: a-train train.json")
     core = SimulationCore(
         command_queue=command_queue,
         snapshot_subscribers=snapshot_subscribers,

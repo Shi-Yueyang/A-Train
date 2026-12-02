@@ -1,11 +1,13 @@
 """Startup configuration for the declarative train and OBS listeners.
 
-The whole startup configuration lives in the single ``--train-config`` JSON
-file with a flat shape: ``train_id``, ``cabs``, ``physics``, and ``equipment``
-at the top level, plus an optional ``obs_host`` string in ``host:port`` form
-(comma-separated for several listeners). The parsed configuration is handed to
-the server through the ``A_TRAIN_CONFIG`` environment variable so the uvicorn
-factory and reload subprocesses receive the same values.
+The whole startup configuration — including every former CLI option — lives
+in the single positional JSON file (``a-train train.json``) with a flat
+shape: ``train_id``, ``cabs``, ``physics``, and ``equipment`` at the top
+level, an optional ``obs_host`` string in ``host:port`` form (comma-separated
+for several listeners), and the server options ``web_host``, ``reload``, and
+``log_level``. The parsed train and listeners are handed to the server
+through the ``A_TRAIN_CONFIG`` environment variable so the uvicorn factory
+and reload subprocesses receive the same values.
 
 Listener dictionaries are plain transport-neutral data: ``host``
 (non-empty str) and ``port`` (1-65535). OBS connections carry no cab binding;
@@ -71,8 +73,8 @@ def _generated_equipment_key(equipment_type: str, params: Mapping[str, Any], use
     return key
 
 
-def parse_obs_host(entry: Any, where: str = "obs_host") -> dict[str, Any]:
-    """Normalise one ``host:port`` listener string, raising ConfigError when invalid."""
+def parse_host_port(entry: Any, where: str = "host:port") -> dict[str, Any]:
+    """Normalise one ``host:port`` address string, raising ConfigError when invalid."""
 
     if not isinstance(entry, str) or not entry.strip():
         raise ConfigError(f"{where}: expected a 'host:port' string, got {entry!r}")
@@ -88,6 +90,31 @@ def parse_obs_host(entry: Any, where: str = "obs_host") -> dict[str, Any]:
     return {"host": host.strip(), "port": port_value}
 
 
+_LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+_DEFAULT_WEB_HOST = "127.0.0.1:8000"
+
+
+def server_options_from_data(data: Any, where: str = "startup config") -> dict[str, Any]:
+    """Validate the server fields: ``web_host``, ``reload``, ``log_level``."""
+
+    root = _require_mapping(data, where)
+    web = parse_host_port(root.get("web_host", _DEFAULT_WEB_HOST), where=f"{where}.web_host")
+    reload_value = root.get("reload", False)
+    if not isinstance(reload_value, bool):
+        raise ConfigError(f"{where}.reload: must be a boolean, got {reload_value!r}")
+    log_level = root.get("log_level", "INFO")
+    if not isinstance(log_level, str) or log_level.upper() not in _LOG_LEVELS:
+        raise ConfigError(
+            f"{where}.log_level: must be one of {list(_LOG_LEVELS)}, got {log_level!r}"
+        )
+    return {
+        "host": web["host"],
+        "port": web["port"],
+        "reload": reload_value,
+        "log_level": log_level.upper(),
+    }
+
+
 def endpoints_from_data(data: Any, where: str = "obs_host") -> list[dict[str, Any]]:
     """Validate the ``obs_host`` value: a ``host:port`` string (or list of them)."""
 
@@ -101,7 +128,7 @@ def endpoints_from_data(data: Any, where: str = "obs_host") -> list[dict[str, An
     parts = [
         piece for item in items for piece in (item.split(",") if isinstance(item, str) else [item])
     ]
-    return [parse_obs_host(part, where=f"{where}[{i}]") for i, part in enumerate(parts)]
+    return [parse_host_port(part, where=f"{where}[{i}]") for i, part in enumerate(parts)]
 
 
 def train_config_from_data(data: Mapping[str, Any]):
@@ -110,7 +137,16 @@ def train_config_from_data(data: Mapping[str, Any]):
     from .domain.train import EquipmentConfig, TrainConfig
 
     root = _require_mapping(data, "train config")
-    unknown = set(root) - {"train_id", "cabs", "physics", "equipment", "obs_host"}
+    unknown = set(root) - {
+        "train_id",
+        "cabs",
+        "physics",
+        "equipment",
+        "obs_host",
+        "web_host",
+        "reload",
+        "log_level",
+    }
     if unknown:
         hint = (
             "; the config is flat now: train fields live at the top level and "
@@ -219,24 +255,23 @@ def train_config_from_data(data: Mapping[str, Any]):
 def startup_config_from_data(
     data: Mapping[str, Any],
 ) -> tuple[Any | None, list[dict[str, Any]]]:
-    """Parse the flat startup file shape: train fields plus ``obs_host``.
+    """Parse the flat startup file shape: train fields, ``obs_host``, server options.
 
-    A root carrying only ``obs_host`` (no ``train_id``) yields ``train`` of
-    ``None`` so the environment handoff can configure listeners alone.
+    A root without ``train_id`` yields ``train`` of ``None`` so the
+    environment handoff can configure listeners alone.
     """
 
     root = _require_mapping(data, "startup config")
-    train = (
-        None if ("obs_host" in root and "train_id" not in root) else train_config_from_data(root)
-    )
+    train = None if "train_id" not in root else train_config_from_data(root)
     endpoints = endpoints_from_data(root.get("obs_host"), where="startup config.obs_host")
-    return train, endpoints
+    server = server_options_from_data(root)
+    return train, endpoints, server
 
 
 def load_config_file(path: str | Path):
     """Load and validate one startup configuration JSON file.
 
-    Returns ``(train_config, atp_endpoints)``.
+    Returns ``(train_config, obs_endpoints, server_options)``.
     """
 
     try:
@@ -248,14 +283,14 @@ def load_config_file(path: str | Path):
     except json.JSONDecodeError as exc:
         raise ConfigError(f"train config file {path} is not valid JSON: {exc}") from None
     try:
-        train, endpoints = startup_config_from_data(data)
+        train, endpoints, server = startup_config_from_data(data)
     except (KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, ConfigError):
             raise
         raise ConfigError(f"train config file {path}: {exc}") from None
     if train is None:
-        raise ConfigError(f"train config file {path}: 'train' section is required")
-    return train, endpoints
+        raise ConfigError(f"train config file {path}: 'train_id' is required")
+    return train, endpoints, server
 
 
 def train_config_to_data(config) -> dict[str, Any]:
@@ -321,6 +356,7 @@ def decode_config(value: str):
 
     Returns ``(train_config | None, atp_endpoints)``; either part may be
     absent so explicit constructor arguments can override just one of them.
+    Server options are CLI-file concerns and are not carried in the handoff.
     """
 
     if not value or not value.strip():
@@ -329,4 +365,5 @@ def decode_config(value: str):
         data = json.loads(value)
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{TRAIN_CONFIG_ENV} is not valid JSON: {exc}") from None
-    return startup_config_from_data(data)
+    train, endpoints, _server = startup_config_from_data(data)
+    return train, endpoints

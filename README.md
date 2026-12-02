@@ -33,44 +33,44 @@ the activated virtual environment.
 
 ## Run
 
+The app takes one argument: the startup JSON file. All options — HTTP bind,
+log level, reload, OBS listener, and the train itself — live inside it.
+
 ```bash
-python -m a_train run --train-config train.json --host 127.0.0.1 --port 8101 --log-level DEBUG
+python -m a_train train.json
 ```
 
-Use `--log-level DEBUG` to show debug records, including BTM API payload logs.
-
-Open http://127.0.0.1:8101/ for the browser demo.
+Set `"log_level": "DEBUG"` in the file to show debug records, including BTM
+API payload logs. With the example config's `"web_host": "127.0.0.1:8101"`,
+open http://127.0.0.1:8101/ for the browser demo.
 
 ```bash
 curl http://127.0.0.1:8101/api/status
 ```
 
-## ATP
+## OBS
 
-The simulator hosts one configured train and listens for external ATP clients
-on the address or addresses in the `atp` array of the train configuration
-file (see below). ATP connects to A-Train. Connections carry no cab binding:
-every connected peer receives the identical whole-train `TRAIN_STATE`
-broadcast, and every peer may command any cab by putting `cab_id` in its
-`ATP_COMMAND` messages.
-
-```bash
-python -m a_train run --train-config train.json --host 127.0.0.1 --port 8101
-```
+The simulator hosts one configured train and listens for external OBS peers
+on the address or addresses in the `obs_host` string of the startup file (see
+below). OBS connects to A-Train. Connections carry no cab binding: every
+connected peer receives the identical whole-train `TRAIN_STATE` broadcast, and
+every peer may command any cab by putting `cab` in its `"cmd"` messages.
 
 See [docs/obs-api.md](docs/obs-api.md) for the NDJSON protocol.
 
 ## Train configuration
 
-Define the train, its equipment, and its OBS listener declaratively with a
-required JSON file:
+Define the train, its equipment, its OBS listener, and the server options
+declaratively in the single startup JSON file:
 
 ```bash
-python -m a_train run --train-config train.json
+python -m a_train train.json
 ```
 
-The file is flat: train fields (`train_id`, `cabs`, `physics`, `equipment`)
-sit at the top level, plus an optional `obs_host` `host:port` string. For
+The file is flat: train fields (`train_id`, `cabs`, `physics`, `equipment`),
+the optional `obs_host` `host:port` string, and the server options
+`web_host` (default `"127.0.0.1:8000"`), `reload` (default `false`), and
+`log_level` (`DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL`, default `INFO`). For
 example:
 
 ```json
@@ -93,7 +93,9 @@ example:
 		{"type": "obs_stcs_atp_duo", "cab_id": 1, "params": {"analogue_channels": 2}},
 		{"type": "switch_box", "cab_id": 1}
 	],
-	"obs_host": "127.0.0.1:8102"
+	"obs_host": "127.0.0.1:8102",
+	"web_host": "127.0.0.1:8101",
+	"log_level": "INFO"
 }
 ```
 
