@@ -226,6 +226,15 @@ async function postCommand(path, body, method = "POST") {
   return res.ok;
 }
 
+// Send one equipment instance's control params (web-api.md §3.5: the control
+// body is { params: {...} } on POST /equipment/{key}/control).
+function setEquipment(key, params) {
+  return postCommand(
+    `/trains/${state.selectedTrainId}/equipment/${key}/control`,
+    { params }
+  );
+}
+
 function fmt(n, d = 4) {
   return Number.isFinite(n) ? n.toFixed(d) : String(n);
 }
@@ -579,7 +588,7 @@ function buildDrivingCard(entry) {
         body[name] = parseFloat(targetInputs[name].value);
       }
     }
-    const ok = await postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, body);
+    const ok = await setEquipment(key, body);
     if (ok) delete state.dirty[dirtyKey(key)];
   };
 
@@ -670,7 +679,7 @@ function buildDoorCard(entry) {
     const button = document.createElement("button");
     button.textContent = command === "open" ? "Open" : "Close";
     button.onclick = () =>
-      postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, { command });
+      setEquipment(key, { command });
     row.appendChild(button);
   }
   const resetBtn = document.createElement("button");
@@ -709,24 +718,18 @@ function buildSwitchBoxCard(entry) {
   row.className = "controls";
   const position = selectEl(["c2", "auto", "cbtc"], ["C2", "Auto", "CBTC"]);
   position.onchange = () =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, {
-      system_switch: position.value,
-    });
+    setEquipment(key, { position: position.value });
   row.append(labeled("Switch position", position));
   const c2Authorized = document.createElement("input");
   c2Authorized.type = "checkbox";
   c2Authorized.setAttribute("aria-label", `${key} C2 authorized`);
   c2Authorized.onchange = () =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, {
-      c2_authorized: c2Authorized.checked,
-    });
+    setEquipment(key, { c2_authorized: c2Authorized.checked });
   const cbtcAuthorized = document.createElement("input");
   cbtcAuthorized.type = "checkbox";
   cbtcAuthorized.setAttribute("aria-label", `${key} CBTC authorized`);
   cbtcAuthorized.onchange = () =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, {
-      cbtc_authorized: cbtcAuthorized.checked,
-    });
+    setEquipment(key, { cbtc_authorized: cbtcAuthorized.checked });
   row.append(
     labeled("C2 authorized", c2Authorized),
     labeled("CBTC authorized", cbtcAuthorized),
@@ -1087,9 +1090,7 @@ function buildStcsCard(entry) {
   const inSend = document.createElement("button");
   inSend.textContent = "Send in";
   inSend.onclick = () =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}`, {
-      command: inInput.value,
-    });
+    setEquipment(entry.key, { command: inInput.value });
   inField.append(labeled("ATP → train bit string", inInput), inSend);
 
   const outField = document.createElement("div");
@@ -1102,9 +1103,7 @@ function buildStcsCard(entry) {
   const outSend = document.createElement("button");
   outSend.textContent = "Send out";
   outSend.onclick = () =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}`, {
-      train_out_signal: outInput.value,
-    });
+    setEquipment(entry.key, { train_out_signal: outInput.value });
   outField.append(labeled("Train → ATP bit string", outInput), outSend);
 
   signalInputs.append(inField, outField);
@@ -1176,9 +1175,7 @@ function syncAnalogueEditor(widgets, key, values) {
         if (Number.isFinite(parsed)) updates[index] = parsed;
       });
       if (Object.keys(updates).length) {
-        postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, {
-          analogue_out: updates,
-        });
+        setEquipment(key, { analogue_out: updates });
       }
     };
     host.replaceChildren(
@@ -1210,18 +1207,16 @@ function updateStcsCard(card, entry) {
   syncAnalogueEditor(card.widgets, entry.key, stcs.analogue_out);
 
   const setBlocked = (name, blocked) =>
-    postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}`,
-      blocked ? { block: [name] } : { unblock: [name] });
-  const equipmentPath = `/trains/${state.selectedTrainId}/equipment/${entry.key}`;
+    setEquipment(entry.key, blocked ? { block: [name] } : { unblock: [name] });
   syncSignalTable(
     card.widgets.tables[0],
     stcs.train_in_states,
-    (name, value) => postCommand(equipmentPath, { train_in_signals: { [name]: value } })
+    (name, value) => setEquipment(entry.key, { train_in_signals: { [name]: value } })
   );
   syncSignalTable(
     card.widgets.tables[1],
     stcs.train_out_states,
-    (name, value) => postCommand(equipmentPath, { train_out_signals: { [name]: value } }),
+    (name, value) => setEquipment(entry.key, { train_out_signals: { [name]: value } }),
     setBlocked
   );
 }
@@ -1379,7 +1374,7 @@ async function sendBtmPayload(key, payload) {
     renderMessage();
     return;
   }
-  await postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, { data });
+  await setEquipment(key, { data });
 }
 
 async function sendBtmStructuredInput(key, value) {
@@ -1395,7 +1390,7 @@ async function sendBtmStructuredInput(key, value) {
     renderMessage();
     return;
   }
-  await postCommand(`/trains/${state.selectedTrainId}/equipment/${key}`, { telegram });
+  await setEquipment(key, { telegram });
 }
 
 bind();

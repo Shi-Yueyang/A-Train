@@ -29,6 +29,7 @@ class SwitchBox(Equipment[SwitchBoxControl]):
     """A cab's three-position system-selection switch."""
 
     type = "switch_box"
+    CONTROL_TYPE = SwitchBoxControl
     POSITIONS = ("c2", "auto", "cbtc")
     EMITS = frozenset({TARGET_STCS_ATP})
     RECV_GROUPS = {TARGET_SWITCH_BOX: SwitchBoxControl}

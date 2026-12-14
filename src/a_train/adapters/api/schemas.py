@@ -11,8 +11,9 @@ errors as HTTP 400 via the core's ``CommandResult``.
 from __future__ import annotations
 
 import dataclasses
+from typing import Any
 
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field
 
 from ...domain.snapshots import TrainSnapshot
 from ...simulation.snapshots import SimulationSnapshot
@@ -60,91 +61,32 @@ class TrainControlRequest(BaseModel):
     )
 
 
-class EquipmentSetRequest(BaseModel):
-    """Body for the generic equipment-set endpoint (§3.5).
+class EquipmentControlRequest(BaseModel):
+    """Body for the instance-scoped equipment control endpoint (§3.5).
 
-    The URL identifies one equipment instance by key. The train dispatcher
-    validates what that instance requires.
+    ``params`` carries exactly the fields of the addressed instance's
+    declared control type; GET the instance's ``control-schema`` for the
+    authoritative field list, types, requiredness, and transport coercions.
+    Unknown, empty, or invalid params are rejected 400 naming the key.
+    A field whose schema declares ``wire: "base64"`` accepts base64 text,
+    and a field declaring a JSON alternative (the BTM ``telegram`` payload
+    form) may be sent under that alternative name instead.
     """
 
-    command: str | None = Field(
-        default=None,
-        description="Named command: 'open'/'close' (door).",
-    )
-    cab_id: int | None = Field(default=None, description="Optional cab identity check.")
-    data: str | None = Field(
-        default=None, description="Base64-encoded opaque payload (btm, obs-api.md §3.2)."
-    )
-    telegram: dict | None = Field(
-        default=None,
-        description=(
-            "Complete JSON CTCS balise telegram encoded exactly as provided by the "
-            "caller (btm keys only; docs/btm-telegram.md). Mutually exclusive with 'data'."
-        ),
-    )
-    mode: str | None = Field(
-        default=None,
-        description="Driving-system mode handle: 'traction', 'off', or 'brake'.",
-    )
-    direction: str | None = Field(
-        default=None,
-        description="Driving-system direction handle: 'forward', 'off', or 'backward'.",
-    )
-    acceleration: float | None = Field(
-        default=None,
-        description="Driving-system acceleration handle, continuous effort in [0.0, 1.0].",
-    )
-    control_mode: str | None = Field(
-        default=None,
-        description="Driving-system control: 'manual' or a registered control law "
-        "name (see the published control_options).",
-    )
-    target_speed: float | None = Field(default=None, description="Signed speed target in m/s.")
-    target_position: float | None = Field(default=None, description="Position target in metres.")
-    max_speed: float | None = Field(default=None, description="Positive speed cap in m/s.")
-    speed_gain: float | None = Field(
-        default=None,
-        description="Positive finite proportional speed-tracking gain in 1/s.",
-    )
-    train_out_signal: str | None = Field(
-        default=None,
-        description="STCS ATP train-to-ATP bit assertion ('0'/'1' string); unblocked "
-        "derived feedback bits are re-established from real train state.",
-    )
-    train_in_signals: dict[str, StrictBool] | None = Field(
-        default=None,
-        description="Sparse STCS ATP-to-train signal updates by signal name.",
-    )
-    train_out_signals: dict[str, StrictBool] | None = Field(
-        default=None,
-        description="Sparse STCS train-to-ATP signal updates by signal name.",
-    )
-    system_switch: str | None = Field(
-        default=None,
-        description="Switch box position: 'c2', 'auto', or 'cbtc'.",
-    )
-    c2_authorized: StrictBool | None = Field(
-        default=None, description="Switch box C2 authorization state."
-    )
-    cbtc_authorized: StrictBool | None = Field(
-        default=None, description="Switch box CBTC authorization state."
-    )
-    block: list[str] | None = Field(
-        default=None,
-        description="STCS ATP: freeze the simulator's derivation of these derived "
-        "train-out signals; the bits stay stale and become manually assertable.",
-    )
-    unblock: list[str] | None = Field(
-        default=None,
-        description="STCS ATP: resume derivation of these signals (self-heals on the "
-        "next recompute).",
-    )
-    analogue_out: dict[int, float] | None = Field(
-        default=None,
-        description="STCS ATP: sparse {channel index: value} writes onto the numeric "
-        "feedback array; omitted channels keep their value. Finite numbers only; "
-        "indices must be within the instance's analogue_channels.",
-    )
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ControlFieldResponse(BaseModel):
+    """One settable field of an equipment instance's control surface."""
+
+    name: str
+    type: str
+    required: bool
+    wire: str | None = None
+
+
+class ControlSchemaResponse(BaseModel):
+    fields: list[ControlFieldResponse]
 
 
 class CabResponse(BaseModel):
@@ -186,7 +128,10 @@ class EncodedPayloadResponse(BaseModel):
     b64: str
 
 
-class EquipmentSetResponse(TrainResponse):
+class EquipmentControlResponse(TrainResponse):
+    """Train response after an equipment control; ``encoded`` echoes the
+    telegram bytes when the JSON-alternative field form was used."""
+
     encoded: EncodedPayloadResponse | None = None
 
 

@@ -8,26 +8,28 @@ protocol) keeps treating the payload as opaque bytes (architectural.md §7.3).
 
 ## 1. Endpoint
 
-`POST /api/trains/{train_id}/equipment/{btm_key}` (web-api.md) with a
-`telegram` object instead of the raw base64 `data` field:
+`POST /api/trains/{train_id}/equipment/{btm_key}/control` (web-api.md) with a
+`telegram` param instead of the raw base64 `data` field:
 
 ```json
 {
-  "cab_id": 1,
-  "telegram": {
-    "q_updown": 1,
-    "m_version": 3,
-    "q_media": 0,
-    "n_pig": 0,
-    "n_total": 0,
-    "m_dup": 0,
-    "m_mcount": 255,
-    "nid_c": 0,
-    "nid_bg": 0,
-    "q_link": false,
-    "packets": [
-      { "packet": 41, "q_dir": 1, "l_packet": 63, "q_scale": 0, "d_leveltr": 1234, "m_leveltr": 2, "nid_stm": null, "l_ackleveltr": 5, "n_iter": 0, "transitions": [] }
-    ]
+  "params": {
+    "cab_id": 1,
+    "telegram": {
+      "q_updown": 1,
+      "m_version": 3,
+      "q_media": 0,
+      "n_pig": 0,
+      "n_total": 0,
+      "m_dup": 0,
+      "m_mcount": 255,
+      "nid_c": 0,
+      "nid_bg": 0,
+      "q_link": false,
+      "packets": [
+        { "packet": 41, "q_dir": 1, "l_packet": 63, "q_scale": 0, "d_leveltr": 1234, "m_leveltr": 2, "nid_stm": null, "l_ackleveltr": 5, "n_iter": 0, "transitions": [] }
+      ]
+    }
   }
 }
 ```

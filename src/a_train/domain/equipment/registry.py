@@ -1,4 +1,11 @@
-"""Factories for configured equipment instances."""
+"""Factories for configured equipment instances.
+
+Keys are identities, not carriers of meaning: every parameter a component
+needs arrives explicitly in the config entry's ``params``. The JSON config
+layer generates keys from those params (§7.2), never the reverse, so a
+factory with a missing required param fails construction loudly instead of
+guessing from the key spelling.
+"""
 
 from __future__ import annotations
 
@@ -22,65 +29,47 @@ def _create_door(
     initial_state: str = "closed",
     side: str | None = None,
 ) -> Door:
-    if side is None:
-        prefix = key.split("_", 1)[0]
-        side = prefix if prefix in ("left", "right") else None
+    # ``side`` is a deliberate wiring choice: a door without one simply has
+    # no STCS door-state feedback line. There is no key-name inference.
     return Door(key, initial_state=initial_state, side=side)
 
 
-def _cab_id_from_key(key: str, prefix: str, cab_id: int | None) -> int:
-    if cab_id is not None:
-        return cab_id
-    try:
-        return int(key.removeprefix(prefix))
-    except ValueError:
-        raise ValueError(f"{key!r} requires an explicit cab_id") from None
-
-
-def _create_btm(key: str, _ctx: EquipmentContext, *, cab_id: int | None = None) -> Btm:
-    return Btm(key, _cab_id_from_key(key, "btm_", cab_id))
+def _create_btm(key: str, _ctx: EquipmentContext, *, cab_id: int) -> Btm:
+    return Btm(key, cab_id)
 
 
 def _create_stcs_atp_duo(
     key: str,
     _ctx: EquipmentContext,
     *,
-    cab_id: int | None = None,
+    cab_id: int,
     analogue_channels: int = 0,
 ) -> StcsAtpDuo:
-    return StcsAtpDuo(
-        key,
-        cab_id=_cab_id_from_key(key, "obs_stcs_atp_duo_", cab_id),
-        analogue_channels=analogue_channels,
-    )
+    return StcsAtpDuo(key, cab_id=cab_id, analogue_channels=analogue_channels)
 
 
 def _create_stcs_atp_solo(
     key: str,
     _ctx: EquipmentContext,
     *,
-    cab_id: int | None = None,
+    cab_id: int,
     analogue_channels: int = 0,
 ) -> StcsAtpSolo:
-    return StcsAtpSolo(
-        key,
-        cab_id=_cab_id_from_key(key, "obs_stcs_atp_solo_", cab_id),
-        analogue_channels=analogue_channels,
-    )
+    return StcsAtpSolo(key, cab_id=cab_id, analogue_channels=analogue_channels)
 
 
 def _create_switch_box(
     key: str,
     _ctx: EquipmentContext,
     *,
-    cab_id: int | None = None,
+    cab_id: int,
     initial_position: str = "c2",
     initial_c2_authorized: bool = False,
     initial_cbtc_authorized: bool = False,
 ) -> SwitchBox:
     return SwitchBox(
         key,
-        cab_id=_cab_id_from_key(key, "switch_box_", cab_id),
+        cab_id=cab_id,
         initial_position=initial_position,
         initial_c2_authorized=initial_c2_authorized,
         initial_cbtc_authorized=initial_cbtc_authorized,
@@ -91,13 +80,12 @@ def _create_driving_system(
     key: str,
     ctx: EquipmentContext,
     *,
-    cab_id: int | None = None,
+    cab_id: int,
     facing: int | None = None,
     initial_mode: str = "off",
     initial_direction: str = "off",
     initial_acceleration: float = 0.0,
 ) -> DrivingSystem:
-    cab_id = _cab_id_from_key(key, "driving_", cab_id)
     if facing is None:
         facing = ctx.cab_facings[cab_id]
     return DrivingSystem(
@@ -120,3 +108,10 @@ EQUIPMENT_FACTORIES.update(
         "switch_box": _create_switch_box,
     }
 )
+
+# Type name -> installed class, derived from each class's declared ``type``,
+# so the API adapter can read an equipment type's control metadata (coercion
+# hints) from snapshot entries without per-type code.
+EQUIPMENT_CLASSES: dict[str, type[Equipment[Any]]] = {
+    cls.type: cls for cls in (Door, Btm, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
+}

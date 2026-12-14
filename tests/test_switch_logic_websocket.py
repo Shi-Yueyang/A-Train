@@ -57,8 +57,8 @@ async def test_switch_logic_websocket_exchanges_switch_box_state() -> None:
             assert switch_box["state"]["cbtc_authorized"] is True
 
             response = await client.post(
-                "/api/trains/TRAIN001/equipment/switch_box_1",
-                json={"c2_authorized": True},
+                "/api/trains/TRAIN001/equipment/switch_box_1/control",
+                json={"params": {"c2_authorized": True}},
             )
             assert response.status_code == 200
             changed_inputs = await asyncio.wait_for(ws.receive_json(), timeout=2.0)

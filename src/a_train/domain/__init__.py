@@ -32,7 +32,7 @@ from .snapshots import (
     SwitchBoxSnapshot,
     TrainSnapshot,
 )
-from .train import ControlResult, EquipmentControlRequest, Train, TrainConfig, TrainControl
+from .train import ControlResult, EquipmentControl, Train, TrainConfig, TrainControl
 
 __all__ = [
     "Btm",
@@ -44,7 +44,7 @@ __all__ = [
     "DrivingSystem",
     "DrivingSystemSnapshot",
     "EquipmentContext",
-    "EquipmentControlRequest",
+    "EquipmentControl",
     "StcsAtpDuo",
     "StcsAtpSolo",
     "SwitchBox",

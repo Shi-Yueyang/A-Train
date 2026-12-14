@@ -50,8 +50,8 @@ async def _train(c, tid: str = "TRAIN001") -> dict:
     return (await c.get(f"/api/trains/{tid}")).json()
 
 
-async def _equipment(c, key: str, **body) -> tuple[int, dict]:
-    r = await c.post(f"/api/trains/TRAIN001/equipment/{key}", json=body)
+async def _equipment(c, key: str, **params) -> tuple[int, dict]:
+    r = await c.post(f"/api/trains/TRAIN001/equipment/{key}/control", json={"params": params})
     return r.status_code, r.json()
 
 
@@ -93,8 +93,56 @@ async def test_invalid_equipment_commands_are_rejected_without_state_change() ->
         assert status == 400
         assert all(e["key"] != "unknown_device" for e in (await _train(c))["equipment"])
 
-        r = await c.post("/api/trains/NOPE/equipment/left_door", json={"command": "open"})
+        r = await c.post(
+            "/api/trains/NOPE/equipment/left_door/control", json={"params": {"command": "open"}}
+        )
         assert r.status_code == 400
+
+
+# -- Control contract: params keyed by the published schema (§3.5) -------------
+
+
+async def test_control_params_reject_unknown_and_empty_fields() -> None:
+    async with running_app([T1]) as c:
+        await _manual_start(c)
+
+        status, body = await _equipment(c, "left_door", explode="yes")
+        assert status == 400
+        assert "has no settable field 'explode'" in body["detail"]
+
+        status, body = await _equipment(c, "left_door")
+        assert status == 400
+        assert "requires at least one control field" in body["detail"]
+
+        door = next(e for e in (await _train(c))["equipment"] if e["key"] == "left_door")
+        assert door["state"]["state"] == "closed"
+
+
+async def test_control_schema_is_published_per_equipment() -> None:
+    async with running_app([T1]) as c:
+        r = await c.get("/api/trains/TRAIN001/equipment/left_door/control-schema")
+        assert r.status_code == 200
+        assert r.json() == {
+            "fields": [{"name": "command", "type": "str", "required": True, "wire": None}]
+        }
+
+        fields = {
+            f["name"]: f
+            for f in (await c.get("/api/trains/TRAIN001/equipment/btm_1/control-schema")).json()[
+                "fields"
+            ]
+        }
+        assert fields["data"] == {
+            "name": "data",
+            "type": "bytes",
+            "required": True,
+            "wire": "base64",
+        }
+
+        r = await c.get("/api/trains/TRAIN001/equipment/nope/control-schema")
+        assert r.status_code == 404
+        r = await c.get("/api/trains/NOPE/equipment/left_door/control-schema")
+        assert r.status_code == 404
 
 
 # -- BTM: opaque delivery through the equipment endpoint ------------------------
@@ -114,7 +162,9 @@ async def test_btm_delivery_through_equipment_endpoint() -> None:
         status, _ = await _equipment(c, "btm_9", data="AA==")
         assert status == 400  # cab not configured
 
-        r = await c.post("/api/trains/TRAIN001/equipment/btm_1", json={"data": "!!!"})
+        r = await c.post(
+            "/api/trains/TRAIN001/equipment/btm_1/control", json={"params": {"data": "!!!"}}
+        )
         assert r.status_code == 400  # invalid base64
 
 
@@ -212,13 +262,13 @@ async def test_stcs_atp_train_out_signal_is_settable_through_the_api() -> None:
         assert _stcs_atp(snap)["train_out_signal"][20] == "1"
 
         # Validation mirrors the inbound command: non-binary or empty rejected,
-        # and one of command / train_out_signal is required.
+        # and at least one control field is required.
         for bad in ("10x", ""):
             status, _ = await _equipment(c, "obs_stcs_atp_duo_1", train_out_signal=bad)
             assert status == 400
         empty_status, error = await _equipment(c, "obs_stcs_atp_duo_1")
         assert empty_status == 400
-        assert "command" in error["detail"]
+        assert "at least one control field" in error["detail"]
 
 
 async def test_stcs_atp_named_signal_updates_patch_train_in_and_train_out() -> None:

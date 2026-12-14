@@ -10,7 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
 from ...domain.snapshots import EquipmentSnapshot, SwitchBoxSnapshot, TrainSnapshot
-from ...domain.train import EquipmentControlRequest
+from ...domain.train import EquipmentControl
 from ...simulation.commands import EquipmentCommand
 from ...simulation.core import SimulationCore
 
@@ -106,9 +106,9 @@ async def _exchange(
                 result = await core.submit_command(
                     EquipmentCommand(
                         train_id=core.train_id,
-                        payload=EquipmentControlRequest(
+                        payload=EquipmentControl(
                             key=box_key,
-                            cbtc_authorized=message.cbtc_authorized,
+                            params={"cbtc_authorized": message.cbtc_authorized},
                         ),
                     )
                 )

@@ -110,7 +110,9 @@ async def test_btm_delivery_is_embedded_in_train_state() -> None:
             await _await_ready(c, ready_count=2)
 
             data = base64.b64encode(PAYLOAD).decode("ascii")
-            r = await c.post("/api/trains/TRAIN001/equipment/btm_1", json={"data": data})
+            r = await c.post(
+                "/api/trains/TRAIN001/equipment/btm_1/control", json={"params": {"data": data}}
+            )
             assert r.status_code == 200
 
             message = await _next_train_state_with_btm(server, 1, data)
@@ -123,7 +125,9 @@ async def test_btm_delivery_is_embedded_in_train_state() -> None:
             await _no_more(server, "btm_rx")
 
             other = base64.b64encode(b"\xde\xad\xbe\xef").decode("ascii")
-            r = await c.post("/api/trains/TRAIN001/equipment/btm_2", json={"data": other})
+            r = await c.post(
+                "/api/trains/TRAIN001/equipment/btm_2/control", json={"params": {"data": other}}
+            )
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 2, other)
             btm = _btm_state(message, 2)
@@ -141,11 +145,15 @@ async def test_reset_resyncs_without_replaying_old_payload() -> None:
             await _await_ready(c)
 
             data = base64.b64encode(b"\x42").decode("ascii")
-            await c.post("/api/trains/TRAIN001/equipment/btm_1", json={"data": data})
+            await c.post(
+                "/api/trains/TRAIN001/equipment/btm_1/control", json={"params": {"data": data}}
+            )
             await _next_train_state_with_btm(server, 1, data)
 
             await c.post("/api/simulation/reset")
-            r = await c.post("/api/trains/TRAIN001/equipment/btm_1", json={"data": data})
+            r = await c.post(
+                "/api/trains/TRAIN001/equipment/btm_1/control", json={"params": {"data": data}}
+            )
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 1, data)
             btm = _btm_state(message, 1)
@@ -197,7 +205,8 @@ async def test_telegram_json_is_encoded_and_delivered_to_atp(
             expected_b64 = base64.b64encode(bytes.fromhex(TELEGRAM_41_HEX)).decode("ascii")
             with caplog.at_level(logging.DEBUG, logger="a_train.adapters.api.routes"):
                 r = await c.post(
-                    "/api/trains/TRAIN001/equipment/btm_1", json={"telegram": TELEGRAM_41}
+                    "/api/trains/TRAIN001/equipment/btm_1/control",
+                    json={"params": {"telegram": TELEGRAM_41}},
                 )
             assert r.status_code == 200
             assert r.json()["encoded"] == {
@@ -222,7 +231,9 @@ async def test_telegram_json_is_encoded_and_delivered_to_atp(
             assert base64.b64decode(btm["b64"]).hex() == TELEGRAM_41_HEX
 
             other = base64.b64encode(b"\x01").decode("ascii")
-            r = await c.post("/api/trains/TRAIN001/equipment/btm_2", json={"data": other})
+            r = await c.post(
+                "/api/trains/TRAIN001/equipment/btm_2/control", json={"params": {"data": other}}
+            )
             assert r.status_code == 200
             message = await _next_train_state_with_btm(server, 2, other)
             btm = _btm_state(message, 2)
@@ -239,18 +250,20 @@ async def test_telegram_validation_errors_leave_state_unchanged() -> None:
             await _await_ready(c)
 
             r = await c.post(
-                "/api/trains/TRAIN001/equipment/btm_1",
-                json={"telegram": {**TELEGRAM_41, "packets": [{"packet": 5}]}},
+                "/api/trains/TRAIN001/equipment/btm_1/control",
+                json={"params": {"telegram": {**TELEGRAM_41, "packets": [{"packet": 5}]}}},
             )
             assert r.status_code == 400
             assert "unknown packet number 5" in r.json()["detail"]
 
             r = await c.post(
-                "/api/trains/TRAIN001/equipment/btm_1",
+                "/api/trains/TRAIN001/equipment/btm_1/control",
                 json={
-                    "telegram": {
-                        **TELEGRAM_41,
-                        "packets": [{"packet": 41, "q_dir": 2, "l_packet": 40}],
+                    "params": {
+                        "telegram": {
+                            **TELEGRAM_41,
+                            "packets": [{"packet": 41, "q_dir": 2, "l_packet": 40}],
+                        }
                     }
                 },
             )
@@ -258,18 +271,18 @@ async def test_telegram_validation_errors_leave_state_unchanged() -> None:
             assert "q_scale: missing required field" in r.json()["detail"]
 
             r = await c.post(
-                "/api/trains/TRAIN001/equipment/btm_1",
-                json={"telegram": TELEGRAM_41, "data": "AA=="},
+                "/api/trains/TRAIN001/equipment/btm_1/control",
+                json={"params": {"telegram": TELEGRAM_41, "data": "AA=="}},
             )
             assert r.status_code == 400
             assert "mutually exclusive" in r.json()["detail"]
 
             r = await c.post(
-                "/api/trains/TRAIN001/equipment/left_door",
-                json={"telegram": TELEGRAM_41},
+                "/api/trains/TRAIN001/equipment/left_door/control",
+                json={"params": {"telegram": TELEGRAM_41}},
             )
             assert r.status_code == 400
-            assert "only accepted for btm" in r.json()["detail"]
+            assert "has no settable field 'telegram'" in r.json()["detail"]
 
             train = (await c.get("/api/trains/TRAIN001")).json()
             btm = next(item["state"] for item in train["equipment"] if item["key"] == "btm_1")

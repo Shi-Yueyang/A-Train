@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from ...domain.train import EquipmentControlRequest, TrainControl
+from ...domain.train import EquipmentControl, TrainControl
 from ...simulation.commands import EquipmentCommand, TrainControlCommand
 from .connection import AtpConnection
 from .protocol import decode_line, make_error, parse_obs_command
@@ -173,18 +173,14 @@ class AtpManager:
             with suppress(Exception):
                 await writer.wait_closed()
 
-    async def _publish_loop(
-        self, client: AtpConnection, queue: asyncio.Queue[Any]
-    ) -> None:
+    async def _publish_loop(self, client: AtpConnection, queue: asyncio.Queue[Any]) -> None:
         while True:
             snapshot = await queue.get()
             client.publish(snapshot)
 
     # -- Inbound OBS content (obs-api.md §4, §5) ----------------------------------
 
-    async def _handle_inbound(
-        self, client: AtpConnection, message: dict[str, Any]
-    ) -> None:
+    async def _handle_inbound(self, client: AtpConnection, message: dict[str, Any]) -> None:
         mtype = message.get("type")
         if mtype == "cmd":
             await self._handle_obs_command(client, message)
@@ -195,9 +191,7 @@ class AtpManager:
                 make_error("unknown_message_type", f"unexpected message type: {mtype!r}")
             )
 
-    async def _handle_obs_command(
-        self, client: AtpConnection, message: dict[str, Any]
-    ) -> None:
+    async def _handle_obs_command(self, client: AtpConnection, message: dict[str, Any]) -> None:
         train_id = self._core.train_id
         try:
             cab, drive, door, atp_signal = parse_obs_command(message)
@@ -213,25 +207,33 @@ class AtpManager:
                     payload=TrainControl(cab_id=cab, drive_demand=drive),
                 )
             )
+        # Cab-addressed protocol content resolves to concrete equipment keys
+        # from the live snapshot here; the wire never names instances (§3.5).
+        entries = self._core.get_snapshot().trains[0].equipment
         if door is not None:
-            for door_key in ("left_door", "right_door"):
+            for door_key in (e.key for e in entries if e.type == "door"):
                 commands.append(
                     EquipmentCommand(
                         train_id=train_id,
-                        payload=EquipmentControlRequest(key=door_key, command=door),
+                        payload=EquipmentControl(key=door_key, params={"command": door}),
                     )
                 )
         if atp_signal is not None:
-            commands.append(
-                EquipmentCommand(
-                    train_id=train_id,
-                    payload=EquipmentControlRequest(
-                        equipment_type="stcs_atp",
-                        cab_id=cab,
-                        command=atp_signal,
-                    ),
-                )
+            stcs_key = next(
+                (e.key for e in entries if e.cab_id == cab and e.type.startswith("obs_stcs_atp")),
+                None,
             )
+            if stcs_key is None:
+                client.send_message(
+                    make_error("command_rejected", f"no STCS ATP instance for cab {cab}")
+                )
+            else:
+                commands.append(
+                    EquipmentCommand(
+                        train_id=train_id,
+                        payload=EquipmentControl(key=stcs_key, params={"command": atp_signal}),
+                    )
+                )
 
         for command in commands:
             result = await self._core.submit_command(command)

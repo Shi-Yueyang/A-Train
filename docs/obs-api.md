@@ -205,7 +205,7 @@ decisions. OBS acts on the train through `OBS_COMMAND` (§4.1; architectural
 boundary §4.1 of `architectural.md`).
 
 A BTM delivery is made through the simulator's REST equipment endpoint
-(`web-api.md`, `POST /api/trains/{id}/equipment/btm_1`), and the latest BTM
+(`web-api.md`, `POST /api/trains/{id}/equipment/btm_1/control`), and the latest BTM
 state appears in the next published `TRAIN_STATE`.
 
 ---

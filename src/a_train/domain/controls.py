@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -12,7 +12,10 @@ class DoorControl:
 
 @dataclass(frozen=True)
 class BtmControl:
-    data: bytes
+    # ``wire`` metadata names the transport coercions the API adapter applies
+    # (base64 text -> bytes; the ``telegram`` JSON alternative encodes to the
+    # same bytes; docs/btm-telegram.md). The domain value is always ``bytes``.
+    data: bytes = field(metadata={"wire": "base64", "wire_json_alt": "telegram"})
     cab_id: int | None = None
 
 
@@ -60,7 +63,7 @@ class StcsAtpControl:
     block: tuple[str, ...] | None = None
     unblock: tuple[str, ...] | None = None
     system_switch: str | None = None
-    analogue_out: dict[int, float] | None = None
+    analogue_out: dict[int, float] | None = field(default=None, metadata={"keys": "int"})
 
 
 @dataclass(frozen=True)

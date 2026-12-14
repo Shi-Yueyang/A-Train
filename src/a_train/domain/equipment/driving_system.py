@@ -22,6 +22,7 @@ class DrivingSystem(Equipment[DrivingSystemControl]):
     """A cab's mode, direction, and acceleration handles."""
 
     type = "driving_system"
+    CONTROL_TYPE = DrivingSystemControl
     EMITS = frozenset({TARGET_STCS_ATP, TARGET_TRAIN})
     RECV_GROUPS = {TARGET_DRIVING_SYSTEM: DrivingSystemControl}
     MODES = ("traction", "off", "brake")

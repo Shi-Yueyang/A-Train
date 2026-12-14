@@ -20,34 +20,21 @@ Physics lives in ``physics.py``; it never mutates aggregate state.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import MISSING, dataclass, field
+from dataclasses import fields as dataclass_fields
 from typing import Any
 
-from .controls import (
-    BtmControl,
-    CabStateControl,
-    DoorControl,
-    DriverControl,
-    DrivingSystemControl,
-    StcsAtpControl,
-    SwitchBoxControl,
-    TrainControl,
-)
+from .controls import CabStateControl, DriverControl, TrainControl
 from .equipment import (
     EQUIPMENT_FACTORIES,
     KNOWN_TARGET_GROUPS,
     TARGET_ALL_EQUIPMENTS,
     TARGET_TRAIN,
-    Btm,
     CabStateObserver,
-    Door,
-    DrivingSystem,
     Equipment,
     EquipmentContext,
     EquipmentIntent,
-    StcsAtpBase,
-    SwitchBox,
 )
 from .link_cuts import LinkCuts
 from .motion import TrainMotion
@@ -59,7 +46,18 @@ from .physics import (
     resolve_acceleration,
     resolve_driver_acceleration,
 )
-from .snapshots import CabSnapshot, EquipmentSnapshot, TrainSnapshot
+from .snapshots import CabSnapshot, ControlField, EquipmentSnapshot, TrainSnapshot
+
+_KEY_COERCIONS = {"int": int, "float": float, "str": str}
+_FIELD_KINDS = ("bytes", "bool", "float", "int", "str", "dict", "tuple", "list")
+
+
+def _field_kind(annotation: Any) -> str:
+    text = str(annotation).strip()
+    for kind in _FIELD_KINDS:
+        if text == kind or text.startswith(f"{kind}[") or text.startswith(f"{kind} |"):
+            return kind
+    return "any"
 
 
 @dataclass(frozen=True)
@@ -75,56 +73,20 @@ class ControlResult:
 
 
 @dataclass(frozen=True)
-class EquipmentControlRequest:
+class EquipmentControl:
     """A transport-neutral equipment-control request (§3.5).
 
-    The generic REST equipment endpoint maps its JSON body onto this command;
-    the train dispatcher validates the fields each equipment type requires:
-
-    - ``door``: ``command`` is ``"open"`` or ``"close"``.
-    - ``btm``: ``cab_id`` plus opaque ``data`` bytes.
-    - ``stcs_atp`` with ``cab_id``: ``command`` is recorded on that cab's STCS instance.
-        - ``stcs_atp`` ``train_in_signals``/``train_out_signals``: sparse named
-            signal updates; omitted bits remain unchanged.
-    - ``stcs_atp`` ``train_out_signal``: raw train-to-ATP bit assertion;
-      simulator-derived feedback bits are re-established from real state
-      unless their derivation is blocked.
-    - ``stcs_atp`` ``block``/``unblock``: freeze or resume this instance's
-      internal derivation of the named derived train-out signals.
-    - ``stcs_atp`` ``analogue_out``: sparse ``{channel: value}`` writes onto
-      the numeric feedback array; omitted channels keep their value.
-        - ``switch_box``: ``system_switch`` is the box position ``"c2"`,
-            ``"auto"``, or ``"cbtc"``; ``c2_authorized`` and ``cbtc_authorized``
-            set the box's boolean authorization state.
-    - ``driving_system``: ``control_mode`` selects ``"manual"`` or a
-      registered control law name; manual ``mode``/``direction``/
-      ``acceleration`` handle positions, or the law's declared targets
-      (``target_speed`` for ``hold_speed``, ``target_position``/
-      ``max_speed``/``speed_gain`` for ``stopping_envelope``).
+    Adapters resolve protocol addressing to the concrete instance ``key``,
+    then submit exactly the fields of that instance's declared
+    ``CONTROL_TYPE``. The aggregate maps the params onto the control
+    dataclass generically — no per-type knowledge lives here — and the
+    equipment's own ``apply_control`` validation remains the value guard.
+    JSON arrays become tuples on ``tuple``-annotated fields, and dict keys
+    are coerced when the field declares ``metadata={"keys": "int"}``.
     """
 
-    key: str | None = None
-    equipment_type: str | None = None
-    command: str | None = None
-    cab_id: int | None = None
-    data: bytes | None = None
-    mode: str | None = None
-    direction: str | None = None
-    acceleration: float | None = None
-    control_mode: str | None = None
-    target_speed: float | None = None
-    target_position: float | None = None
-    max_speed: float | None = None
-    speed_gain: float | None = None
-    train_out_signal: str | None = None
-    train_in_signals: dict[str, bool] | None = None
-    train_out_signals: dict[str, bool] | None = None
-    block: tuple[str, ...] | None = None
-    unblock: tuple[str, ...] | None = None
-    system_switch: str | None = None
-    c2_authorized: bool | None = None
-    cbtc_authorized: bool | None = None
-    analogue_out: dict[int, float] | None = None
+    key: str
+    params: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -132,9 +94,10 @@ class EquipmentConfig:
     """Configuration for a single pluggable addon equipment instance.
 
     ``type`` selects the factory in ``EQUIPMENT_FACTORIES``; ``key`` gives the
-    unique instance identity within the train. ``params`` are forwarded as
-    keyword arguments to the factory, so unknown names are rejected at
-    construction.
+    unique instance identity within the train and carries no meaning — the
+    spelling is never parsed. ``params`` are forwarded as keyword arguments
+    to the factory, so missing or unknown names fail construction with the
+    key named in the error. Cab-scoped types require an explicit ``cab_id``.
     """
 
     type: str
@@ -255,11 +218,15 @@ class Train:
         ctx = EquipmentContext(
             cab_facings=config.cab_facings,
         )
-        self._equipment: dict[str, Equipment[Any]] = {
-            eq_cfg.key: EQUIPMENT_FACTORIES[eq_cfg.type](eq_cfg.key, ctx, **eq_cfg.params)
-            for eq_cfg in config.equipment_configs
-            if eq_cfg.enabled
-        }
+        self._equipment: dict[str, Equipment[Any]] = {}
+        for eq_cfg in config.equipment_configs:
+            if not eq_cfg.enabled:
+                continue
+            try:
+                equipment = EQUIPMENT_FACTORIES[eq_cfg.type](eq_cfg.key, ctx, **eq_cfg.params)
+            except TypeError as exc:
+                raise ValueError(f"equipment {eq_cfg.key!r} params are invalid: {exc}") from None
+            self._equipment[eq_cfg.key] = equipment
         cab_scoped: set[tuple[str, int]] = set()
         for key, equipment in self._equipment.items():
             # Declared wiring (§3.6): every EMITS/RECV_GROUPS target group
@@ -371,44 +338,91 @@ class Train:
         return None
 
     def set_equipment(
-        self, command: EquipmentControlRequest, *, received_at: float | None = None
+        self, control: EquipmentControl, *, received_at: float | None = None
     ) -> ControlResult:
         """Apply an equipment-control request immediately (no time advance).
 
-        Every equipment state change is routed to the component and validated
-        at the aggregate boundary. ``received_at`` is the wall-clock time
-        (POSIX seconds) at which the core applied this external command; it
-        is injected by the simulation layer and passed to every component so
+        The target's declared ``CONTROL_TYPE`` maps the request params
+        generically (§3.5); no per-equipment-type branching lives in the
+        aggregate. Value validation stays with each component's
+        ``apply_control``. ``received_at`` is the wall-clock time (POSIX
+        seconds) at which the core applied this external command; it is
+        injected by the simulation layer and passed to every component so
         equipment can record command arrival.
         """
 
-        equipment = self._equipment.get(command.key) if command.key is not None else None
-        if equipment is None and command.equipment_type == "stcs_atp":
-            equipment = next(
-                (
-                    candidate
-                    for candidate in self._equipment.values()
-                    if isinstance(candidate, StcsAtpBase) and candidate.cab_id == command.cab_id
-                ),
-                None,
-            )
+        equipment = self._equipment.get(control.key)
         if equipment is None:
             return ControlResult(
-                ok=False,
-                error=(
-                    f"no '{command.key or command.equipment_type}' equipment "
-                    f"on {self._config.train_id}"
-                ),
+                ok=False, error=f"no '{control.key}' equipment on {self._config.train_id}"
             )
 
         try:
             equipment.apply_control(
-                self._equipment_control(equipment, command), received_at=received_at
+                self._build_control(equipment, control.params), received_at=received_at
             )
-        except ValueError as exc:
+            self._resolve_all_intents()
+        except (ValueError, TypeError) as exc:
             return ControlResult(ok=False, error=str(exc))
-        self._resolve_all_intents()
         return ControlResult()
+
+    def control_schema(self, key: str) -> tuple[ControlField, ...] | None:
+        """The settable fields of one installed equipment instance (§3.5).
+
+        Returns ``None`` when no such instance is installed. The publication
+        follows the ``control_options`` doctrine: clients build their control
+        surfaces from generated state, never a hard-coded copy.
+        """
+
+        equipment = self._equipment.get(key)
+        if equipment is None:
+            return None
+        return tuple(
+            ControlField(
+                name=f.name,
+                type=_field_kind(f.type),
+                required=f.default is MISSING and f.default_factory is MISSING,
+                wire=f.metadata.get("wire"),
+            )
+            for f in dataclass_fields(equipment.CONTROL_TYPE)
+        )
+
+    @staticmethod
+    def _build_control(equipment: Equipment[Any], params: Mapping[str, Any]) -> Any:
+        """Map request params onto the equipment's declared control type.
+
+        Unknown names and an empty request are errors naming the instance;
+        JSON arrays become tuples where the field is ``tuple``-annotated, and
+        dict keys are coerced per the field's ``keys`` metadata. Missing
+        required fields raise ``TypeError`` from the dataclass constructor,
+        reported at the boundary like any invalid control.
+        """
+
+        control_cls = equipment.CONTROL_TYPE
+        declared = {f.name: f for f in dataclass_fields(control_cls)}
+        unknown = sorted(set(params) - set(declared))
+        if unknown:
+            raise ValueError(
+                f"{equipment.key!r} has no settable field {', '.join(repr(n) for n in unknown)}"
+            )
+        if not params:
+            raise ValueError(f"{equipment.key!r} requires at least one control field")
+        selected: dict[str, Any] = {}
+        for name, value in params.items():
+            f = declared[name]
+            if isinstance(value, list) and "tuple" in str(f.type):
+                value = tuple(value)
+            elif isinstance(value, dict):
+                coerce = _KEY_COERCIONS.get(str(f.metadata.get("keys", "")))
+                if coerce is not None:
+                    try:
+                        value = {coerce(k): v for k, v in value.items()}
+                    except (TypeError, ValueError):
+                        raise ValueError(
+                            f"{equipment.key!r} field {name!r} keys must be {coerce.__name__}s"
+                        ) from None
+            selected[name] = value
+        return control_cls(**selected)
 
     def _resolve_all_intents(self) -> None:
         # Resolve again so state changes delivered to equipment can propagate
@@ -431,78 +445,6 @@ class Train:
             )
             for cab_id in self._cab_active
         )
-
-    @staticmethod
-    def _equipment_control(equipment: Equipment[Any], command: EquipmentControlRequest):
-        if isinstance(equipment, Door):
-            if command.command is None:
-                raise ValueError("door requires a command")
-            return DoorControl(command.command)
-        if isinstance(equipment, Btm):
-            if command.data is None:
-                raise ValueError("btm requires data")
-            return BtmControl(command.data, command.cab_id)
-        if isinstance(equipment, StcsAtpBase):
-            if (
-                command.command is None
-                and command.train_out_signal is None
-                and command.train_in_signals is None
-                and command.train_out_signals is None
-                and command.block is None
-                and command.unblock is None
-                and command.analogue_out is None
-            ):
-                raise ValueError(
-                    "stcs_atp requires a command, signal update, train_out_signal, "
-                    "block/unblock signals, or analogue_out"
-                )
-            return StcsAtpControl(
-                command=command.command,
-                train_out_signal=command.train_out_signal,
-                train_in_signals=command.train_in_signals,
-                train_out_signals=command.train_out_signals,
-                block=command.block,
-                unblock=command.unblock,
-                analogue_out=command.analogue_out,
-            )
-        if isinstance(equipment, SwitchBox):
-            if (
-                command.system_switch is None
-                and command.c2_authorized is None
-                and command.cbtc_authorized is None
-            ):
-                raise ValueError("switch box requires system_switch or authorization state")
-            return SwitchBoxControl(
-                position=command.system_switch,
-                c2_authorized=command.c2_authorized,
-                cbtc_authorized=command.cbtc_authorized,
-            )
-        if isinstance(equipment, DrivingSystem):
-            if all(
-                value is None
-                for value in (
-                    command.control_mode,
-                    command.mode,
-                    command.direction,
-                    command.acceleration,
-                    command.target_speed,
-                    command.target_position,
-                    command.max_speed,
-                    command.speed_gain,
-                )
-            ):
-                raise ValueError("driving system requires mode, direction, or acceleration")
-            return DrivingSystemControl(
-                control_mode=command.control_mode,
-                mode=command.mode,
-                direction=command.direction,
-                acceleration=command.acceleration,
-                target_speed=command.target_speed,
-                target_position=command.target_position,
-                max_speed=command.max_speed,
-                speed_gain=command.speed_gain,
-            )
-        raise ValueError(f"equipment '{command.key}' does not expose settable state")
 
     def step(self, dt: float) -> None:
         """Integrate reversible motion over one fixed step (§3.4).

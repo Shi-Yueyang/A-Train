@@ -11,6 +11,7 @@ class Door(Equipment[DoorControl]):
     """One train door whose state changes immediately when commanded."""
 
     type = "door"
+    CONTROL_TYPE = DoorControl
     EMITS = frozenset({TARGET_STCS_ATP})
 
     def __init__(self, key: str, *, initial_state: str = "closed", side: str | None = None) -> None:

@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 import logging
 from collections.abc import Iterable
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from ...domain.train import EquipmentControlRequest, TrainControl
+from ...domain.equipment import EQUIPMENT_CLASSES
+from ...domain.train import EquipmentControl, TrainControl
 from ...simulation.commands import (
     Command,
     EquipmentCommand,
@@ -28,9 +30,11 @@ from ...telegram import TelegramError, encode_telegram
 from .schemas import (
     AtpConnectionResponse,
     AtpStatusResponse,
+    ControlFieldResponse,
+    ControlSchemaResponse,
     EncodedPayloadResponse,
-    EquipmentSetRequest,
-    EquipmentSetResponse,
+    EquipmentControlRequest,
+    EquipmentControlResponse,
     LinkCutInput,
     LinkCutsReplaceRequest,
     StatusResponse,
@@ -179,70 +183,87 @@ async def control_train(
     )
 
 
-@router.post("/trains/{train_id}/equipment/{key}", response_model=EquipmentSetResponse)
+@router.post("/trains/{train_id}/equipment/{key}/control", response_model=EquipmentControlResponse)
 async def set_equipment(
     train_id: str,
     key: str,
-    body: EquipmentSetRequest,
+    body: EquipmentControlRequest,
     core: SimulationCore = Depends(get_core),
 ) -> TrainResponse:
-    """Set train-facing equipment state through the core, applied immediately."""
+    """Control one equipment instance through the core, applied immediately.
 
-    if body.telegram is not None and body.data is not None:
-        raise HTTPException(status_code=400, detail="'telegram' and 'data' are mutually exclusive")
-    data = None
-    if body.telegram is not None:
-        train = _find_train(core.get_snapshot(), train_id)
-        if train is not None:
-            entry = next((item for item in train.equipment if item.key == key), None)
-            if entry is not None and entry.type != "btm":
-                raise HTTPException(
-                    status_code=400, detail="'telegram' is only accepted for btm equipment"
-                )
-        try:
-            data = encode_telegram(body.telegram)
-        except TelegramError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-    elif body.data is not None:
-        try:
-            data = base64.b64decode(body.data, validate=True)
-        except (binascii.Error, ValueError):
-            raise HTTPException(status_code=400, detail="data must be valid base64") from None
-    if key.startswith("btm_") and body.telegram is not None:
-        logger.debug("%s: %s", key.upper(), " ".join(f"{byte:02x}" for byte in data))
-    payload = EquipmentControlRequest(
-        key=key,
-        command=body.command,
-        cab_id=body.cab_id,
-        data=data,
-        mode=body.mode,
-        direction=body.direction,
-        acceleration=body.acceleration,
-        control_mode=body.control_mode,
-        target_speed=body.target_speed,
-        target_position=body.target_position,
-        max_speed=body.max_speed,
-        speed_gain=body.speed_gain,
-        train_out_signal=body.train_out_signal,
-        train_in_signals=body.train_in_signals,
-        train_out_signals=body.train_out_signals,
-        system_switch=body.system_switch,
-        c2_authorized=body.c2_authorized,
-        cbtc_authorized=body.cbtc_authorized,
-        block=tuple(body.block) if body.block is not None else None,
-        unblock=tuple(body.unblock) if body.unblock is not None else None,
-        analogue_out=body.analogue_out,
-    )
-    response = await _train_command_response(
-        core, train_id, EquipmentCommand(train_id=train_id, payload=payload)
-    )
+    ``params`` carries exactly the addressed instance's control fields (§3.5,
+    see GET .../control-schema). Transport coercions come from the control
+    dataclass's field metadata: ``wire: "base64"`` decodes text, and a
+    ``wire_json_alt`` field (the BTM ``telegram`` form) is accepted under the
+    alternative name in place of the wire field. No per-equipment-type code
+    lives here.
+    """
+
+    params = dict(body.params)
     encoded = None
-    if body.telegram is not None:
-        encoded = EncodedPayloadResponse(
-            hex=" ".join(f"{byte:02x}" for byte in data),
-            b64=base64.b64encode(data).decode("ascii"),
-        )
-    return EquipmentSetResponse(**response.model_dump(), encoded=encoded)
+    control_cls = None
+    train = _find_train(core.get_snapshot(), train_id)
+    if train is not None:
+        entry = next((item for item in train.equipment if item.key == key), None)
+        if entry is not None:
+            cls = EQUIPMENT_CLASSES.get(entry.type)
+            control_cls = cls.CONTROL_TYPE if cls is not None else None
+    if control_cls is not None:
+        for f in dataclasses.fields(control_cls):
+            alt = f.metadata.get("wire_json_alt")
+            if alt is not None and alt in params:
+                telegram = params.pop(alt)
+                if f.name in params:
+                    raise HTTPException(
+                        status_code=400, detail=f"'{alt}' and '{f.name}' are mutually exclusive"
+                    )
+                try:
+                    data = encode_telegram(telegram)
+                except TelegramError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from None
+                params[f.name] = data
+                encoded = EncodedPayloadResponse(
+                    hex=" ".join(f"{byte:02x}" for byte in data),
+                    b64=base64.b64encode(data).decode("ascii"),
+                )
+                logger.debug("%s: %s", key.upper(), encoded.hex)
+            if f.metadata.get("wire") == "base64" and isinstance(params.get(f.name), str):
+                try:
+                    params[f.name] = base64.b64decode(params[f.name], validate=True)
+                except (binascii.Error, ValueError):
+                    raise HTTPException(
+                        status_code=400, detail=f"{f.name} must be valid base64"
+                    ) from None
+    response = await _train_command_response(
+        core,
+        train_id,
+        EquipmentCommand(train_id=train_id, payload=EquipmentControl(key=key, params=params)),
+    )
+    return EquipmentControlResponse(**response.model_dump(), encoded=encoded)
+
+
+@router.get(
+    "/trains/{train_id}/equipment/{key}/control-schema", response_model=ControlSchemaResponse
+)
+async def get_control_schema(
+    train_id: str,
+    key: str,
+    core: SimulationCore = Depends(get_core),
+) -> ControlSchemaResponse:
+    """Publish one equipment instance's settable control fields (§3.5)."""
+
+    if _find_train(core.get_snapshot(), train_id) is None:
+        raise HTTPException(status_code=404, detail=f"unknown train: {train_id}")
+    fields = core.control_schema(key)
+    if fields is None:
+        raise HTTPException(status_code=404, detail=f"unknown equipment: {key!r}")
+    return ControlSchemaResponse(
+        fields=[
+            ControlFieldResponse(name=f.name, type=f.type, required=f.required, wire=f.wire)
+            for f in fields
+        ]
+    )
 
 
 @router.post("/trains/{train_id}/equipment/{key}/reset", response_model=TrainResponse)

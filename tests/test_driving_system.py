@@ -41,8 +41,10 @@ async def _train(c) -> dict:
     return (await c.get("/api/trains/TRAIN001")).json()
 
 
-async def _handles(c, cab: int, **body) -> tuple[int, dict]:
-    r = await c.post(f"/api/trains/TRAIN001/equipment/driving_system_{cab}", json=body)
+async def _handles(c, cab: int, **params) -> tuple[int, dict]:
+    r = await c.post(
+        f"/api/trains/TRAIN001/equipment/driving_system_{cab}/control", json={"params": params}
+    )
     return r.status_code, r.json()
 
 

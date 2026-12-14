@@ -69,6 +69,9 @@ class Equipment(ABC, Generic[EquipmentControlT]):
 
     EMITS: ClassVar[frozenset[str]] = frozenset()
     RECV_GROUPS: ClassVar[dict[str, type]] = {}
+    # The typed control dataclass an instance exposes to external control
+    # requests; the aggregate maps request params onto its fields generically.
+    CONTROL_TYPE: ClassVar[type]
 
     @property
     @abstractmethod

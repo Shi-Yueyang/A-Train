@@ -41,6 +41,10 @@ async def _manual_start(c) -> None:
     await c.post("/api/simulation/start")
 
 
+async def _equipment(c, key: str, *, train_id: str = "TRAIN001", **params):
+    return await c.post(f"/api/trains/{train_id}/equipment/{key}/control", json={"params": params})
+
+
 def _state(snap: dict, key: str) -> dict:
     return next(e["state"] for e in snap["equipment"] if e["key"] == key)
 
@@ -77,9 +81,7 @@ async def test_position_changes_mirror_to_the_matching_cab_only() -> None:
     async with running_app([T2]) as c:
         await _manual_start(c)
 
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "cbtc"}
-        )
+        r = await _equipment(c, "switch_box_1", position="cbtc")
         assert r.status_code == 200
         snap = r.json()
         assert _switch_bits(snap) == {
@@ -91,9 +93,7 @@ async def test_position_changes_mirror_to_the_matching_cab_only() -> None:
         assert _state(snap, "obs_stcs_atp_duo_1")["train_out_signal"][25:28] == "001"
         assert _switch_bits(snap, "obs_stcs_atp_duo_2") == dict.fromkeys(SWITCH_ROLES, False)
 
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "auto"}
-        )
+        r = await _equipment(c, "switch_box_1", position="auto")
         assert r.status_code == 200
         assert _switch_bits(r.json()) == {
             "system_switch_c2": False,
@@ -101,23 +101,19 @@ async def test_position_changes_mirror_to_the_matching_cab_only() -> None:
             "system_switch_cbtc": False,
         }
 
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "rrr"}
-        )
+        r = await _equipment(c, "switch_box_1", position="rrr")
         assert r.status_code == 400
         assert "switch box position" in r.json()["detail"]
-        r = await c.post("/api/trains/TRAIN001/equipment/switch_box_1", json={})
-        assert r.status_code == 400  # system_switch required
+        r = await _equipment(c, "switch_box_1")
+        assert r.status_code == 400  # at least one control field required
 
 
 async def test_auto_position_is_mirrored_even_after_selecting_another_mode() -> None:
     async with running_app([T2]) as c:
         await _manual_start(c)
 
-        await c.post("/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "cbtc"})
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "auto"}
-        )
+        await _equipment(c, "switch_box_1", position="cbtc")
+        r = await _equipment(c, "switch_box_1", position="auto")
         assert r.status_code == 200
         assert _switch_bits(r.json()) == {
             "system_switch_c2": False,
@@ -133,9 +129,7 @@ async def test_box_state_is_authoritative_and_wire_cut_freezes_the_mirror() -> N
         # An operator assertion of a box-fed bit is re-established by the box
         # within the same command (the intent resolver redelivers its state).
         zero = "0" * 28
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1", json={"train_out_signal": zero}
-        )
+        r = await _equipment(c, "obs_stcs_atp_duo_1", train_out_signal=zero)
         assert r.status_code == 200
         assert _switch_bits(r.json())["system_switch_c2"] is True
 
@@ -145,9 +139,7 @@ async def test_box_state_is_authoritative_and_wire_cut_freezes_the_mirror() -> N
             json={"source": "switch_box_1", "target": "obs_stcs_atp_duo_1"},
         )
         assert r.status_code == 200
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1", json={"train_out_signal": zero}
-        )
+        r = await _equipment(c, "obs_stcs_atp_duo_1", train_out_signal=zero)
         assert _switch_bits(r.json()) == dict.fromkeys(SWITCH_ROLES, False)
 
         # Restoring the wire self-heals on the next delivery.
@@ -155,14 +147,14 @@ async def test_box_state_is_authoritative_and_wire_cut_freezes_the_mirror() -> N
             "/api/trains/TRAIN001/links/cut?source=switch_box_1&target=obs_stcs_atp_duo_1"
         )
         assert r.status_code == 200
-        r = await c.post("/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1", json={"command": "0"})
+        r = await _equipment(c, "obs_stcs_atp_duo_1", command="0")
         assert _switch_bits(r.json())["system_switch_c2"] is True
 
 
 async def test_reset_restores_the_box_default_position() -> None:
     async with running_app([T2]) as c:
         await _manual_start(c)
-        await c.post("/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": "cbtc"})
+        await _equipment(c, "switch_box_1", position="cbtc")
         await c.post("/api/simulation/reset")
         snap = (await c.get("/api/trains/TRAIN001")).json()
         assert _state(snap, "switch_box_1")["position"] == "c2"
@@ -200,10 +192,7 @@ async def test_switch_box_has_no_control_state_field() -> None:
             "system_switch_cbtc": False,
         }
 
-        r = await c.post(
-            "/api/trains/CONTROL001/equipment/switch_box_1",
-            json={"control_state": "c2"},
-        )
+        r = await _equipment(c, "switch_box_1", train_id="CONTROL001", control_state="c2")
         assert r.status_code == 400
         snap = (await c.get("/api/trains/CONTROL001")).json()
         assert _state(snap, "switch_box_1") == box
@@ -222,9 +211,9 @@ async def _wire(c, authorized: bool) -> dict:
     """Drive the ATP authorization output (train-in bit 14) and settle the
     one-pass lag (intents are collected before delivery, so box-derived rows
     reflect the level one pass later — a real ATP re-sends every cycle)."""
-    command = {"command": "0" * 14 + ("1" if authorized else "0") + "0" * 2}
+    command = "0" * 14 + ("1" if authorized else "0") + "0" * 2
     for _ in range(2):
-        r = await c.post("/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1", json=command)
+        r = await _equipment(c, "obs_stcs_atp_duo_1", command=command)
         assert r.status_code == 200
     return r.json()
 
@@ -235,10 +224,7 @@ async def test_c2_authorization_is_an_atp_wire_mirror_not_a_knob() -> None:
 
         # An operator write survives only as far as the wire level agrees:
         # c2_authorized is the ATP authorization output, re-driven every pass.
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1",
-            json={"system_switch": "auto", "c2_authorized": True},
-        )
+        r = await _equipment(c, "switch_box_1", position="auto", c2_authorized=True)
         assert r.status_code == 200
         assert _state(r.json(), "switch_box_1") == {
             "cab_id": 1,
@@ -275,9 +261,7 @@ async def test_native_handover_flips_the_control_pair_on_wire_release() -> None:
 
         # CBTC claims authorization while C2 still holds it: equal -> all
         # four low (TIU forgiveness). This is why stage B must never pre-arm.
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/switch_box_1", json={"cbtc_authorized": True}
-        )
+        r = await _equipment(c, "switch_box_1", cbtc_authorized=True)
         assert r.status_code == 200
         assert _c2_values(await _wire(c, True)) == NEITHER_SELECTED
 
@@ -305,20 +289,18 @@ async def test_cbtc_authorized_command_wire_is_derived_and_blockable() -> None:
         assert bits["cbtc_authorized_command"]["value"] is False
 
         # Direct manual update requires blocking (it is a derived row).
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1",
-            json={"train_out_signals": {"cbtc_authorized_command": True}},
+        r = await _equipment(
+            c, "obs_stcs_atp_duo_1", train_out_signals={"cbtc_authorized_command": True}
         )
         assert r.status_code == 400
 
         # Block freezes it high while the box keeps feeding the C2 pair —
         # the escape hatch for scenarios without a switch box driving it.
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1",
-            json={
-                "block": ["cbtc_authorized_command"],
-                "train_out_signals": {"cbtc_authorized_command": True},
-            },
+        r = await _equipment(
+            c,
+            "obs_stcs_atp_duo_1",
+            block=["cbtc_authorized_command"],
+            train_out_signals={"cbtc_authorized_command": True},
         )
         assert r.status_code == 200
         assert _out_bits(r.json())["cbtc_authorized_command"]["value"] is True
@@ -331,10 +313,7 @@ async def test_c2_authorization_feedback_respects_a_cut_wire() -> None:
             "/api/trains/TRAIN001/links/cut",
             json={"source": "obs_stcs_atp_duo_1", "target": "switch_box_1"},
         )
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1",
-            json={"command": "0" * 14 + "1" + "0" * 2},
-        )
+        r = await _equipment(c, "obs_stcs_atp_duo_1", command="0" * 14 + "1" + "0" * 2)
         assert r.status_code == 200
         assert _state(r.json(), "switch_box_1")["c2_authorized"] is False
 
@@ -369,9 +348,7 @@ NEITHER_SELECTED = dict.fromkeys(C2_STATES, False)
 
 
 async def _set_box(c, position: str) -> None:
-    r = await c.post(
-        "/api/trains/TRAIN001/equipment/switch_box_1", json={"system_switch": position}
-    )
+    r = await _equipment(c, "switch_box_1", position=position)
     assert r.status_code == 200
 
 
@@ -400,7 +377,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
         cases = (
             (
                 {
-                    "system_switch": "c2",
+                    "position": "c2",
                     "c2_authorized": True,
                     "cbtc_authorized": True,
                 },
@@ -408,7 +385,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
             (
                 {
-                    "system_switch": "cbtc",
+                    "position": "cbtc",
                     "c2_authorized": True,
                     "cbtc_authorized": True,
                 },
@@ -416,7 +393,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
             (
                 {
-                    "system_switch": "auto",
+                    "position": "auto",
                     "c2_authorized": True,
                     "cbtc_authorized": False,
                 },
@@ -424,7 +401,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
             (
                 {
-                    "system_switch": "auto",
+                    "position": "auto",
                     "c2_authorized": False,
                     "cbtc_authorized": True,
                 },
@@ -432,7 +409,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
             (
                 {
-                    "system_switch": "auto",
+                    "position": "auto",
                     "c2_authorized": True,
                     "cbtc_authorized": True,
                 },
@@ -440,7 +417,7 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
             (
                 {
-                    "system_switch": "auto",
+                    "position": "auto",
                     "c2_authorized": False,
                     "cbtc_authorized": False,
                 },
@@ -448,25 +425,18 @@ async def test_control_state_bits_follow_position_and_auto_authorization() -> No
             ),
         )
         for control, expected in cases:
-            r = await c.post(
-                "/api/trains/TRAIN001/equipment/switch_box_1",
-                json=control,
-            )
+            r = await _equipment(c, "switch_box_1", **control)
             assert r.status_code == 200
             assert _c2_values(r.json()) == expected
 
         # Fitted switch-box outputs reassert their truth-table values.
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1",
-            json={"train_out_signals": dict.fromkeys(C2_STATES, True)},
+        r = await _equipment(
+            c, "obs_stcs_atp_duo_1", train_out_signals=dict.fromkeys(C2_STATES, True)
         )
         assert r.status_code == 200
         assert _c2_values(r.json()) == NEITHER_SELECTED
 
-        r = await c.post(
-            "/api/trains/TRAIN001/equipment/obs_stcs_atp_duo_1",
-            json={"block": ["c2_control_state_1_1"]},
-        )
+        r = await _equipment(c, "obs_stcs_atp_duo_1", block=["c2_control_state_1_1"])
         assert r.status_code == 400
         bits = _out_bits(await _train(c))
         assert bits["c2_control_state_1_1"]["value"] is False

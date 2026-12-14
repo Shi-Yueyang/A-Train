@@ -61,8 +61,8 @@ commands:
     { "type": "door", "key": "left_door", "cab_id": null, "state": { "state": "closed" } },
     { "type": "door", "key": "right_door", "cab_id": null, "state": { "state": "closed" } },
     { "type": "btm", "key": "btm_1", "cab_id": 1, "state": { "cab_id": 1, "payload_b64": null, "received_count": 0 } },
-    { "type": "driving_system", "key": "driving_1", "cab_id": 1, "state": { "cab_id": 1, "facing": "forward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
-    { "type": "driving_system", "key": "driving_2", "cab_id": 2, "state": { "cab_id": 2, "facing": "backward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
+    { "type": "driving_system", "key": "driving_system_1", "cab_id": 1, "state": { "cab_id": 1, "facing": "forward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
+    { "type": "driving_system", "key": "driving_system_2", "cab_id": 2, "state": { "cab_id": 2, "facing": "backward", "control_mode": "manual", "mode": "off", "direction": "off", "acceleration": 0.0, "target_speed": null, "target_position": null, "max_speed": null, "speed_gain": null, "manual_mode": "off", "manual_direction": "off", "manual_acceleration": 0.0, "law": null, "control_options": [ { "value": "manual", "label": "Manual", "targets": [] }, { "value": "hold_speed", "label": "Hold speed", "targets": ["target_speed"] }, { "value": "stopping_envelope", "label": "Stopping envelope", "targets": ["target_position", "max_speed", "speed_gain"] } ] } },
     { "type": "switch_box", "key": "switch_box_1", "cab_id": 1, "state": { "cab_id": 1, "position": "c2", "c2_authorized": false, "cbtc_authorized": false } },
     { "type": "obs_stcs_atp_duo", "key": "obs_stcs_atp_duo_1", "cab_id": 1, "state": {
         "last_command": null,
@@ -77,8 +77,9 @@ commands:
 ```
 
 Equipment commands address the instance directly through
-`POST /api/trains/{train_id}/equipment/{equipment_key}`. There is no implicit
-slot or type grouping.
+`POST /api/trains/{train_id}/equipment/{equipment_key}/control`, carrying the
+instance's control fields in a `params` object. There is no implicit slot or
+type grouping.
 
 ## Endpoints
 
@@ -247,41 +248,33 @@ Train-wide drive demand can be submitted without selecting a cab:
 **Errors**: 400 unknown train; `cab_id` is not a configured cab; `drive_demand`
 outside `[-1.0, 1.0]` or not finite.
 
-### POST /api/trains/{train_id}/equipment/{equipment_key}
+### POST /api/trains/{train_id}/equipment/{equipment_key}/control
 
-Sets train-facing equipment state through the generic equipment endpoint
-(§3.5). `{key}` is the registered equipment type. Equipment changes are applied
-immediately by the core (like train controls) and do not advance simulation
-time; driving-system automatic targets affect dynamics on the next fixed step.
-Other equipment does not directly affect train motion. The
-dispatcher validates the body against the target equipment and returns 400
-with the component's error message on invalid input.
+Sets train-facing equipment state on one instance (§3.5). `{key}` is the
+unique instance key. Equipment changes are applied immediately by the core
+(like train controls) and do not advance simulation time; driving-system
+automatic targets affect dynamics on the next fixed step. Other equipment
+does not directly affect train motion. The dispatcher validates `params`
+against the addressed instance's published control schema (§3.5) and returns
+400 with the component's error message on unknown fields, an empty `params`
+object, or invalid values.
 
-**Request body** (`EquipmentSetRequest` — the fields used depend on `{key}`):
+**Request body** (`EquipmentControlRequest`):
 
-| Field         | Type               | Used by                    | Notes                                                        |
-| ------------- | ------------------ | -------------------------- | ------------------------------------------------------------ |
-| `command`   | string             | `door`, `obs_stcs_atp_duo_<cab_id>` | `"open"` / `"close"`; STCS ATP command. |
-| `train_out_signal` | string      | `obs_stcs_atp_duo_<cab_id>` | train→ATP bit assertion (`"0"`/`"1"` string, bit meanings in obs-api.md §4.2); positions beyond the string keep their value. |
-| `train_in_signals` | object      | `obs_stcs_atp_duo_<cab_id>` | Sparse ATP→train updates, e.g. `{"turnback_activation": true}`; omitted names keep their value. Does not change `last_command`. |
-| `train_out_signals` | object     | `obs_stcs_atp_duo_<cab_id>` | Sparse train→ATP updates by signal name; omitted names keep their value. Derived outputs must be blocked in this request or already blocked. |
-| `block`           | array of string | `obs_stcs_atp_duo_<cab_id>` | Freeze this instance's internal derivation of the named derived train-out signals; while blocked a bit keeps its last value and a `train_out_signal` assertion on it sticks. Unknown or non-derived names → 400, all-or-nothing. |
-| `analogue_out` | object (int keys, finite number values) | `obs_stcs_atp_duo_<cab_id>` | Sparse `{channel index: value}` writes onto the numeric feedback array; omitted channels keep their value. Indices beyond the instance's `analogue_channels` or non-finite values → 400. Re-zeroed by `simulation/reset`. |
-| `unblock`         | array of string | `obs_stcs_atp_duo_<cab_id>` | Resume derivation of the named signals; the bit self-heals to derived state on the same application. |
-| `system_switch`   | string          | `switch_box_<cab_id>` | Box position `"c2"` / `"auto"` / `"cbtc"`; mirrored one-hot into that cab's STCS ATP `system_switch_*` bits. |
-| `c2_authorized`   | boolean         | `switch_box_<cab_id>` | Sets the box's C2 authorization state. It does not change the physical selector position. |
-| `cbtc_authorized` | boolean         | `switch_box_<cab_id>` | Sets the box's CBTC authorization state. It does not change the physical selector position. |
-| `cab_id`    | integer            | optional consistency check | Target cab, when applicable. |
-| `data`      | string             | `btm_1`, `btm_2` | Base64 opaque payload (obs-api.md §3.2); invalid base64 → 400. |
-| `telegram`  | object             | `btm_1`, `btm_2` | Complete JSON CTCS balise telegram encoded exactly as supplied (btm-telegram.md); mutually exclusive with `data`. |
-| `mode`      | string             | `driving_1`, `driving_2`  | Driving-system mode handle: `"traction"` / `"off"` / `"brake"`. |
-| `direction` | string             | `driving_1`, `driving_2`  | Driving-system direction handle: `"forward"` / `"off"` / `"backward"` (cab-relative). |
-| `acceleration` | number          | `driving_1`, `driving_2`  | Driving-system acceleration handle: continuous effort in `[0.0, 1.0]`. |
-| `control_mode` | string          | `driving_1`, `driving_2`  | `"manual"` or a registered speed-planning control law name (see the published `control_options`). |
-| `target_speed` | number          | `hold_speed` law          | Signed target speed in m/s; must be finite. A rearward setpoint reverses the train under explicit operator demand. |
-| `target_position` | number       | `stopping_envelope` law   | Absolute track position in metres; must be finite. Only positions ahead of the cab's facing are pursued. |
-| `max_speed` | number              | `stopping_envelope` law   | Positive speed limit in m/s. |
-| `speed_gain` | number             | `stopping_envelope` law   | Positive finite proportional speed-tracking gain in 1/s; defaults to `4.0` when omitted and can be updated while the law is armed. |
+| Field    | Type   | Notes |
+| -------- | ------ | ----- |
+| `params` | object | Exactly the settable control fields of the addressed instance's equipment type, published by `GET .../control-schema` below. |
+
+Fields by equipment type (the schema endpoint is authoritative for names,
+types, and required-ness):
+
+| Type | `params` fields |
+| ---- | --------------- |
+| `door` | `command`: `"open"` / `"close"` (required). |
+| `btm` | `data`: base64 opaque payload (obs-api.md §3.2); invalid base64 → 400. `telegram`: complete JSON CTCS balise telegram encoded exactly as supplied (btm-telegram.md); mutually exclusive with `data`. `cab_id`: optional consistency check. |
+| `obs_stcs_atp_duo` | `command` (raw ATP→train bit string), `train_out_signal`, `train_in_signals`, `train_out_signals`, `block`, `unblock`, `analogue_out`; semantics below. |
+| `driving_system` | `mode`, `direction`, `acceleration`, `control_mode`, and the law targets `target_speed`, `target_position`, `max_speed`, `speed_gain`; semantics below. |
+| `switch_box` | `position`: `"c2"` / `"auto"` / `"cbtc"`; `c2_authorized` / `cbtc_authorized` booleans. |
 
 For a structured BTM `telegram` request, the successful `200` response is the
 updated `TrainResponse` plus an `encoded` object containing the exact payload
@@ -307,8 +300,8 @@ same payload encoded as base64. Other equipment requests return the normal
 | `left_door`, `right_door` | `command` `"open"` / `"close"` sets the selected door state. |
 | `btm_1`, `btm_2` | Delivers opaque `data` to that BTM instance. |
 | `obs_stcs_atp_duo_1`, `obs_stcs_atp_duo_2` | `command` is recorded as `last_command` on the addressed cab's STCS Duo instance, together with the wall-clock time of arrival as `last_command_time`. `train_in_signals` and `train_out_signals` apply sparse, named updates without changing omitted bits; train-in updates do not update `last_command`. An update to a derived train-out signal is accepted only while blocked. Bulk `train_out_signal` asserts train→ATP bits; derived feedbacks (brake feedbacks and sleep) and real-state mirrors (cab/key activation, door, driving-handle, switch-box position, and the four `c2_control_state_*` bits on a cab with a fitted switch box) are re-established and reject the override, while operator-owned signals (buttons, panel states, and those four bits on a cab without a switch box) take manual assertions as given. `block` freezes the simulator's derivation of named *derived* signals (snapshot rows with `blockable: true`): while blocked such a bit keeps its last value, manual updates stick, and ATP-side reactions to input bits are unaffected. `unblock` resumes derivation; the bit self-heals on the same application. Unknown signal names and non-blockable names in `block`/`unblock` are rejected 400, all-or-nothing. |
-| `driving_1`, `driving_2` | In `manual` control mode, sets any subset of the three driver-room handles (no interlocks; each position is independently settable). A legacy request containing `mode`, `direction`, or `acceleration` without `control_mode` selects manual mode. While a cab's handle `mode` is `"traction"` or `"brake"`, that driving system **overwrites** the legacy `drive_demand` lever for every step. Any other `control_mode` arms a registered speed-planning control law — `hold_speed` tracks a signed `target_speed` setpoint, and `stopping_envelope` drives to the absolute `target_position` ahead of the cab's facing, slowing under a stopping-speed envelope, with `max_speed` as a cap, `speed_gain` as its configurable proportional speed-tracking gain (default `4.0` 1/s), and a 0.05 m arrival tolerance. A target behind the facing is accepted but not pursued: the law demands zero speed, braking to a stop and holding neutral, and never reverses, including after overshooting. A law is armed with its required targets; omitted optional parameters use the law's declared defaults. A follow-up request carrying only that law's targets (no `control_mode`) updates them in place, and targets belonging to no armed law are rejected 400. Automatic control updates effective handles before each physics step; while moving, the direction handle follows the train's travel direction relative to the cab, including during braking and speed holding. At standstill, it is off unless traction is being applied to start in a direction. `manual_*` snapshot fields retain the operator's stored handles. The snapshot publishes `law` (the currently armed control law, `null` in manual mode) and `control_options` — manual plus every registered law as `{value, label, targets}` — so clients build the control list and its fields from published state instead of a hard-coded copy. |
-| `switch_box_<cab>` | `system_switch` sets the cab's system-selection box to `"c2"`, `"auto"`, or `"cbtc"` (reset returns it to `"c2"`); the selected physical position is mirrored one-hot to STCS ATP, including `system_switch_auto` while set to `"auto"`. The four `c2_control_state_*` bits assert the C2 pair in C2 position, the CBTC pair in CBTC position, and in AUTO assert a pair only when its authorization is exclusively true; equal authorization values in AUTO set all four low. `c2_authorized` and `cbtc_authorized` are independent authorization states and do not alter the selector position. `cbtc_authorized` can be set through this equipment endpoint or the CBTC switch-logic WebSocket (`/ws/cbtc`). The matching STCS ATP instance feeds `c2_authorized` back to the box when its ATP input signal is true. On a cab with no fitted box the switch bits remain plain operator-asserted panel bits. |
+| `driving_system_1`, `driving_system_2` | In `manual` control mode, sets any subset of the three driver-room handles (no interlocks; each position is independently settable). A legacy request containing `mode`, `direction`, or `acceleration` without `control_mode` selects manual mode. While a cab's handle `mode` is `"traction"` or `"brake"`, that driving system **overwrites** the legacy `drive_demand` lever for every step. Any other `control_mode` arms a registered speed-planning control law — `hold_speed` tracks a signed `target_speed` setpoint, and `stopping_envelope` drives to the absolute `target_position` ahead of the cab's facing, slowing under a stopping-speed envelope, with `max_speed` as a cap, `speed_gain` as its configurable proportional speed-tracking gain (default `4.0` 1/s), and a 0.05 m arrival tolerance. A target behind the facing is accepted but not pursued: the law demands zero speed, braking to a stop and holding neutral, and never reverses, including after overshooting. A law is armed with its required targets; omitted optional parameters use the law's declared defaults. A follow-up request carrying only that law's targets (no `control_mode`) updates them in place, and targets belonging to no armed law are rejected 400. Automatic control updates effective handles before each physics step; while moving, the direction handle follows the train's travel direction relative to the cab, including during braking and speed holding. At standstill, it is off unless traction is being applied to start in a direction. `manual_*` snapshot fields retain the operator's stored handles. The snapshot publishes `law` (the currently armed control law, `null` in manual mode) and `control_options` — manual plus every registered law as `{value, label, targets}` — so clients build the control list and its fields from published state instead of a hard-coded copy. |
+| `switch_box_<cab>` | `position` sets the cab's system-selection box to `"c2"`, `"auto"`, or `"cbtc"` (reset returns it to `"c2"`); the selected physical position is mirrored one-hot to STCS ATP, including `system_switch_auto` while set to `"auto"`. The four `c2_control_state_*` bits assert the C2 pair in C2 position, the CBTC pair in CBTC position, and in AUTO assert a pair only when its authorization is exclusively true; equal authorization values in AUTO set all four low. `c2_authorized` and `cbtc_authorized` are independent authorization states and do not alter the selector position. `cbtc_authorized` can be set through this equipment endpoint or the CBTC switch-logic WebSocket (`/ws/cbtc`). The matching STCS ATP instance feeds `c2_authorized` back to the box when its ATP input signal is true. On a cab with no fitted box the switch bits remain plain operator-asserted panel bits. |
 
 While `cut_off_traction` is high on an STCS ATP instance, its same-cab driving system is continuously reset to `off` / `off` / `0.0`, and the train-wide legacy drive-demand lever is asserted to zero on equipment-intent resolution, including before each physics step. When the signal goes low, that driving system can be commanded again; drive demand remains zero until explicitly changed.
 
@@ -317,16 +310,42 @@ While high, the instance also actuates protection brakes from its train-in level
 **Example**:
 
 ```http
-POST /api/trains/TRAIN001/equipment/left_door
+POST /api/trains/TRAIN001/equipment/left_door/control
 Content-Type: application/json
 
-{ "command": "open" }
+{ "params": { "command": "open" } }
 ```
 
 **Response 200**: `TrainResponse`.
 
 **Errors**: 400 unknown train; unknown equipment key (no such equipment on the
-train); missing or invalid fields for the target equipment.
+train); unknown, empty, or invalid `params` fields for the target equipment.
+
+### GET /api/trains/{train_id}/equipment/{equipment_key}/control-schema
+
+Publishes the settable control fields of one equipment instance, generated
+from its control dataclass (§3.5). Clients build control forms from this
+instead of a hard-coded per-type field list.
+
+**Response 200** (`ControlSchemaResponse`):
+
+```json
+{
+  "fields": [
+    { "name": "data", "type": "bytes", "required": true, "wire": "base64" },
+    { "name": "cab_id", "type": "int", "required": false, "wire": null }
+  ]
+}
+```
+
+| Field | Type | Notes |
+| ----- | ---- | ----- |
+| `fields[].name` | string | Parameter name inside the `params` object of `POST .../control`. |
+| `fields[].type` | string | One of `str`, `int`, `float`, `bool`, `bytes`, `dict`, `tuple`, `list`. |
+| `fields[].required` | boolean | `true` when the field has no default; omitting it is a 400. |
+| `fields[].wire` | string | Transport coercion the adapter applies — `"base64"` decodes a string to `bytes` — or `null`. |
+
+**Errors**: 404 unknown train; 404 unknown equipment key.
 
 ### Link cuts (physical equipment wires)
 
@@ -519,9 +538,9 @@ Malformed JSON, unexpected message types, or invalid fields close with code
 The equipment model is flat in every REST and WebSocket response. `equipment`
 is an array of entries shaped as `{ "type": string, "key": string, "state":
 object }`. The key uniquely identifies one instance, for example
-`left_door`, `right_door`, `btm_1`, `driving_1`, or `obs_stcs_atp_duo_1`. Equipment
+`left_door`, `right_door`, `btm_1`, `driving_system_1`, or `obs_stcs_atp_duo_1`. Equipment
 commands address that instance directly through
-`/api/trains/{train_id}/equipment/{key}`; there is no implicit
+`/api/trains/{train_id}/equipment/{key}/control`; there is no implicit
 type grouping or slot field.
 
 One-way live state stream (simulator → browser, §5.3). The client receives:
@@ -563,5 +582,5 @@ Planned in `docs/architectural.md` §5.2 but absent from the current routes:
 
 - `POST /api/signals/{id}` (linear-track signals, Phase 3+).
 - The earlier `POST /api/btm/inject` proposal is superseded by the generic
-  `POST /api/trains/{train_id}/equipment/btm`.
+  `POST /api/trains/{train_id}/equipment/{key}/control`.
 - The ATP-side TCP/NDJSON protocol (`obs-api.md`) is separate from this HTTP API.

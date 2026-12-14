@@ -512,7 +512,8 @@ small aggregate API:
 
 ```text
 apply_control(command)
-set_equipment(request)
+set_equipment(control)      # key + params, mapped onto CONTROL_TYPE
+control_schema(key)
 replace/add/remove_link_cuts(cuts)
 step(dt)
 get_snapshot()
@@ -761,7 +762,7 @@ requests, physics decides.
 The web UI is a **test tool for the public API**: it must not apply any
 restriction the API itself does not impose. Whatever the REST API can do must
 be reachable from the page, addressed the same way the API addresses it —
-equipment by instance key (every `driving_1`, `driving_2`, `left_door`, …
+equipment by instance key (every `driving_system_1`, `driving_system_2`, `left_door`, …
 gets its own control), not through UI-only scoping such as a selector that
 hides sibling instances. The UI mirrors API validation errors but never
 pre-validates, gates, or aggregates commands the API accepts separately.
@@ -803,12 +804,18 @@ POST   /api/simulation/time-mode
 
 POST   /api/signals/{id}
 POST   /api/trains/{id}/commands
-POST   /api/trains/{id}/equipment/{key}
+POST   /api/trains/{id}/equipment/{key}/control
+GET    /api/trains/{id}/equipment/{key}/control-schema
 ```
 
-`POST /api/trains/{id}/equipment/{key}` is the generic equipment boundary:
-the JSON body is mapped to a transport-neutral equipment command and applied
-immediately by the core. See `web-api.md` for the per-equipment fields.
+`POST /api/trains/{id}/equipment/{key}/control` is the generic equipment
+boundary: the body carries a `params` object of exactly the addressed
+instance type's control fields, which the aggregate maps onto that type
+(`CONTROL_TYPE`), so no per-equipment branching lives in the adapter. The
+field list, types, and transport coercions are published per instance by
+`GET .../control-schema`, derived from the same control dataclass. Commands
+are applied immediately by the core. See `web-api.md` for the per-equipment
+fields.
 
 `POST /api/simulation/start` invokes the core's idempotent `run()` command.
 `POST /api/simulation/time-mode` accepts a mode and, for `SCALED` mode, a
@@ -819,13 +826,15 @@ the core; it does not modify simulation objects directly.
 Example:
 
 ```http
-POST /api/trains/TRAIN001/equipment/btm
+POST /api/trains/TRAIN001/equipment/btm_1/control
 ```
 
 ```json
 {
-  "cab_id": 1,
-  "data": "ASOk/wCBcg=="
+  "params": {
+    "cab_id": 1,
+    "data": "ASOk/wCBcg=="
+  }
 }
 ```
 

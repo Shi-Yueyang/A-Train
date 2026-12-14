@@ -13,7 +13,10 @@ the dataclass default-ordering constraint.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..domain.train import EquipmentControl
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -63,10 +66,10 @@ class TrainControlCommand(Command):
 
 @dataclass(frozen=True, kw_only=True)
 class EquipmentCommand(Command):
-    """An equipment-control request submitted through the REST API."""
+    """An equipment-control request submitted through an adapter (§3.5)."""
 
     train_id: str
-    payload: Any
+    payload: EquipmentControl
 
 
 @dataclass(frozen=True, kw_only=True)

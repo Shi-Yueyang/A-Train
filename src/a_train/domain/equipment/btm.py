@@ -14,6 +14,7 @@ class Btm(Equipment[BtmControl]):
     asserts nothing onto the intent bus."""
 
     type = "btm"
+    CONTROL_TYPE = BtmControl
 
     def __init__(self, key: str, cab_id: int) -> None:
         self._key = key

@@ -158,6 +158,23 @@ class LinkCutSnapshot:
 
 
 @dataclass(frozen=True)
+class ControlField:
+    """One settable field of an equipment instance's control surface.
+
+    Generated from the instance's declared ``CONTROL_TYPE`` dataclass:
+    ``type`` is the Python field kind as published text (``"str"``,
+    ``"int"``, ``"float"``, ``"bool"``, ``"bytes"``, ``"tuple"``, ``"dict"``),
+    ``required`` marks fields with no default, and ``wire`` names a transport
+    coercion the adapter applies before submitting (``"base64"``).
+    """
+
+    name: str
+    type: str
+    required: bool
+    wire: str | None = None
+
+
+@dataclass(frozen=True)
 class TrainSnapshot:
     """Read-only view of a single train at a point in simulation time.
 

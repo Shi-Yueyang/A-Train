@@ -19,6 +19,7 @@ import math
 import time
 from collections.abc import Sequence
 
+from ..domain.snapshots import ControlField
 from ..domain.train import Train, TrainConfig
 from .commands import (
     Command,
@@ -96,6 +97,16 @@ class SimulationCore:
 
     def get_snapshot(self) -> SimulationSnapshot:
         return self._latest_snapshot
+
+    def control_schema(self, key: str) -> tuple[ControlField, ...] | None:
+        """Settable control fields of one installed equipment instance (§3.5).
+
+        A stateless derived view of installed configuration, not world state,
+        so it is read directly rather than through the command queue.
+        ``None`` when no such instance exists.
+        """
+
+        return self._train.control_schema(key)
 
     @property
     def train_id(self) -> str:
@@ -337,4 +348,3 @@ class SimulationCore:
                 queue.put_nowait(snapshot)
             except asyncio.QueueFull:
                 pass
-

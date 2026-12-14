@@ -38,8 +38,8 @@ async def _step(c, delta: float) -> None:
     await c.post("/api/simulation/step", json={"delta": delta})
 
 
-async def _command_equipment(c, key: str, **body) -> dict:
-    r = await c.post(f"/api/trains/TRAIN001/equipment/{key}", json=body)
+async def _command_equipment(c, key: str, **params) -> dict:
+    r = await c.post(f"/api/trains/TRAIN001/equipment/{key}/control", json={"params": params})
     assert r.status_code == 200, r.text
     return r.json()
 

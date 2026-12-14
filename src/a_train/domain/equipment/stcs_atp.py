@@ -137,6 +137,7 @@ _HANDLE_BRAKE = SignalDefinition("traction_handle_brake")
 class StcsAtpBase(Equipment[StcsAtpControl], CabStateObserver):
     """Shared lifecycle and feedback behavior for STCS ATP variants."""
 
+    CONTROL_TYPE = StcsAtpControl
     EMITS = frozenset({TARGET_DRIVING_SYSTEM, TARGET_SWITCH_BOX, TARGET_TRAIN})
     RECV_GROUPS = {TARGET_STCS_ATP: StcsAtpControl}
     ATP_TO_TRAIN_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
