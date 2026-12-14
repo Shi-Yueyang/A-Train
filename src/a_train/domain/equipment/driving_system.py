@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import math
 
+from ..control_laws import CONTROL_LAWS, DrivingLaw, DrivingTargets, LawInput
 from ..controls import DriverControl, DrivingSystemControl, StcsAtpControl
+from ..motion import TrainMotion
 from ..physics import is_finite, is_positive_finite
 from ..snapshots import DrivingControlOption, DrivingSystemSnapshot
-from .base import EquipmentIntent, TrainMotion
-from .driving_law import DRIVING_LAWS, DrivingLaw, DrivingTargets
+from .base import (
+    TARGET_DRIVING_SYSTEM,
+    TARGET_STCS_ATP,
+    TARGET_TRAIN,
+    Equipment,
+    EquipmentIntent,
+)
 
 
-class DrivingSystem:
+class DrivingSystem(Equipment[DrivingSystemControl]):
     """A cab's mode, direction, and acceleration handles."""
 
     type = "driving_system"
+    EMITS = frozenset({TARGET_STCS_ATP, TARGET_TRAIN})
+    RECV_GROUPS = {TARGET_DRIVING_SYSTEM: DrivingSystemControl}
     MODES = ("traction", "off", "brake")
     DIRECTIONS = ("forward", "off", "backward")
     # The selectable control surface: manual plus every registered law,
     # published in the snapshot so clients never hard-code the list.
     CONTROL_OPTIONS = (DrivingControlOption("manual", "Manual"),) + tuple(
         DrivingControlOption(name, law_cls.label, law_cls.targets)
-        for name, law_cls in DRIVING_LAWS.items()
+        for name, law_cls in CONTROL_LAWS.items()
     )
     CONTROL_MODES = tuple(option.value for option in CONTROL_OPTIONS)
     _TARGET_FIELDS = ("target_speed", "target_position", "max_speed", "speed_gain")
@@ -120,7 +129,7 @@ class DrivingSystem:
         if manual_fields:
             raise ValueError("manual handles cannot be changed while a control law is armed")
 
-        law_cls = DRIVING_LAWS[requested_mode]
+        law_cls = CONTROL_LAWS[requested_mode]
         for name in command_targets:
             if name not in law_cls.targets:
                 raise ValueError(f"{name} cannot be used with control law {requested_mode!r}")
@@ -189,7 +198,10 @@ class DrivingSystem:
 
         # The law plans the bounded acceleration request; the handle mapping
         # below is the driver-room actuator model and stays here (§3.5).
-        requested_accel = self._law.step(dt, motion, DrivingTargets(**self._targets), self._facing)
+        requested_accel = self._law.step(
+            dt,
+            LawInput(motion=motion, targets=DrivingTargets(**self._targets), facing=self._facing),
+        )
         travel_sign = motion.speed * self._facing
         travel_direction = (
             "forward" if travel_sign > 0 else "backward" if travel_sign < 0 else "off"
@@ -224,7 +236,7 @@ class DrivingSystem:
         intents: list[EquipmentIntent] = [
             EquipmentIntent(
                 source=self._key,
-                target="stcs_atp",
+                target=TARGET_STCS_ATP,
                 control=StcsAtpControl(
                     cab_id=self._cab_id, mode=self._mode, direction=self._direction
                 ),
@@ -242,7 +254,7 @@ class DrivingSystem:
             intents.append(
                 EquipmentIntent(
                     source=self._key,
-                    target="train",
+                    target=TARGET_TRAIN,
                     control=DriverControl(cab_id=self._cab_id, traction=traction, brake=brake),
                 )
             )

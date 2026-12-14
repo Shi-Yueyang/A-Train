@@ -312,6 +312,8 @@ same payload encoded as base64. Other equipment requests return the normal
 
 While `cut_off_traction` is high on an STCS ATP instance, its same-cab driving system is continuously reset to `off` / `off` / `0.0`, and the train-wide legacy drive-demand lever is asserted to zero on equipment-intent resolution, including before each physics step. When the signal goes low, that driving system can be commanded again; drive demand remains zero until explicitly changed.
 
+While high, the instance also actuates protection brakes from its train-in levels: `emergency_brake_1`, `emergency_brake_2`, and `maximum_service_brake_7` command 0.7 effort each while `0` (active-low), and `service_brake_4` and `service_brake_1` command 0.4 and 0.1 while `1`. These rows have no effect while `cut_off_traction` is low. Actuated efforts are re-asserted on every intent pass, sum across rows and STCS instances, clamp to a train-total brake of 1.0, oppose the current motion, and produce no force at standstill (obs-api.md §4.2).
+
 **Example**:
 
 ```http

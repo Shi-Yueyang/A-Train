@@ -39,7 +39,15 @@ from ..controls import (
     TrainControl,
 )
 from ..snapshots import SignalState, StcsAtpSnapshot
-from .base import EquipmentIntent, TrainMotion
+from .base import (
+    TARGET_DRIVING_SYSTEM,
+    TARGET_STCS_ATP,
+    TARGET_SWITCH_BOX,
+    TARGET_TRAIN,
+    CabStateObserver,
+    Equipment,
+    EquipmentIntent,
+)
 
 
 @dataclass(frozen=True)
@@ -126,10 +134,11 @@ _HANDLE_TRACTION = SignalDefinition("traction_handle_traction")
 _HANDLE_BRAKE = SignalDefinition("traction_handle_brake")
 
 
-class StcsAtpBase:
+class StcsAtpBase(Equipment[StcsAtpControl], CabStateObserver):
     """Shared lifecycle and feedback behavior for STCS ATP variants."""
 
-    type: ClassVar[str]
+    EMITS = frozenset({TARGET_DRIVING_SYSTEM, TARGET_SWITCH_BOX, TARGET_TRAIN})
+    RECV_GROUPS = {TARGET_STCS_ATP: StcsAtpControl}
     ATP_TO_TRAIN_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
     TRAIN_TO_ATP_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
 
@@ -343,13 +352,12 @@ class StcsAtpBase:
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         intents: list[EquipmentIntent] = []
 
-
         if self._train_in_states.get("cut_off_traction", False) is True:
             intents.extend(
                 (
                     EquipmentIntent(
                         source=self._key,
-                        target="driving_system",
+                        target=TARGET_DRIVING_SYSTEM,
                         control=DrivingSystemControl(
                             cab_id=self._cab_id,
                             mode="off",
@@ -359,7 +367,7 @@ class StcsAtpBase:
                     ),
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=TrainControl(drive_demand=0.0),
                     ),
                 )
@@ -368,23 +376,23 @@ class StcsAtpBase:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=DriverControl(brake=0.7),
                     )
-                )   
+                )
             if self._train_in_states.get("emergency_brake_2", False) is False:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=DriverControl(brake=0.7),
                     )
-                )            
+                )
             if self._train_in_states.get("maximum_service_brake_7", False) is False:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=DriverControl(brake=0.7),
                     )
                 )
@@ -392,7 +400,7 @@ class StcsAtpBase:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=DriverControl(brake=0.4),
                     )
                 )
@@ -400,7 +408,7 @@ class StcsAtpBase:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
-                        target="train",
+                        target=TARGET_TRAIN,
                         control=DriverControl(brake=0.1),
                     )
                 )
@@ -412,7 +420,7 @@ class StcsAtpBase:
             intents.append(
                 EquipmentIntent(
                     source=self._key,
-                    target="switch_box",
+                    target=TARGET_SWITCH_BOX,
                     control=SwitchBoxControl(
                         cab_id=self._cab_id,
                         c2_authorized=self._train_in_states["c2_authorized"],
@@ -471,9 +479,6 @@ class StcsAtpBase:
         self._train_out_states = {
             signal.name: signal.default for signal in self.TRAIN_TO_ATP_SIGNALS
         }
-
-    def step(self, dt: float, motion: TrainMotion) -> None:
-        pass
 
 
 class StcsAtpDuo(StcsAtpBase):

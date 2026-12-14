@@ -36,7 +36,11 @@ from .controls import (
 )
 from .equipment import (
     EQUIPMENT_FACTORIES,
+    KNOWN_TARGET_GROUPS,
+    TARGET_ALL_EQUIPMENTS,
+    TARGET_TRAIN,
     Btm,
+    CabStateObserver,
     Door,
     DrivingSystem,
     Equipment,
@@ -44,9 +48,9 @@ from .equipment import (
     EquipmentIntent,
     StcsAtpBase,
     SwitchBox,
-    TrainMotion,
 )
 from .link_cuts import LinkCuts
+from .motion import TrainMotion
 from .physics import (
     integrate,
     is_finite,
@@ -257,8 +261,14 @@ class Train:
             if eq_cfg.enabled
         }
         cab_scoped: set[tuple[str, int]] = set()
-        for equipment in self._equipment.values():
-            cab_id = getattr(equipment, "cab_id", None)
+        for key, equipment in self._equipment.items():
+            # Declared wiring (§3.6): every EMITS/RECV_GROUPS target group
+            # must exist in the bus vocabulary, so a mis-declared wire is a
+            # construction error, never a silently dropped delivery.
+            for group in equipment.EMITS | frozenset(equipment.RECV_GROUPS):
+                if group not in KNOWN_TARGET_GROUPS:
+                    raise ValueError(f"equipment {key!r} declares unknown intent group {group!r}")
+            cab_id = equipment.cab_id
             if cab_id is None:
                 continue
             address = (equipment.type, cab_id)
@@ -412,7 +422,7 @@ class Train:
         return tuple(
             EquipmentIntent(
                 source=f"cab_{cab_id}",
-                target="all_equipments",
+                target=TARGET_ALL_EQUIPMENTS,
                 control=CabStateControl(
                     cab_id=cab_id,
                     active=self._cab_active[cab_id],
@@ -543,8 +553,8 @@ class Train:
 
         driver_inputs: list[DriverControl] = []
         for intent in intents:
-            if intent.target == "train":
-                if self._link_cuts.is_cut(intent.source, "train"):
+            if intent.target == TARGET_TRAIN:
+                if self._link_cuts.is_cut(intent.source, TARGET_TRAIN):
                     continue
                 if isinstance(intent.control, TrainControl):
                     self.apply_control(intent.control)
@@ -555,9 +565,10 @@ class Train:
                 if self._link_cuts.is_cut(intent.source, key):
                     continue
                 equipment = self._equipment[key]
-                observe_cab_state = getattr(equipment, "observe_cab_state", None)
-                if isinstance(intent.control, CabStateControl) and observe_cab_state is not None:
-                    observe_cab_state(intent.control)
+                if isinstance(intent.control, CabStateControl) and isinstance(
+                    equipment, CabStateObserver
+                ):
+                    equipment.observe_cab_state(intent.control)
                 else:
                     equipment.apply_control(intent.control)
         self._driver_inputs = tuple(driver_inputs)
@@ -565,42 +576,52 @@ class Train:
     def _intent_recipients(self, intent: EquipmentIntent) -> tuple[str, ...]:
         """Expand an intent target to its concrete physical recipient keys.
 
-        Grouped targets resolve per wire: a cab broadcast reaches every
-        observer, the ``stcs_atp`` feedback group reaches every STCS
-        instance (cab-filtered by the control), so a cut addresses one
-        concrete source→recipient pair (§3.7).
+        Expansion is declared-capability driven (§3.6): a grouped target
+        reaches every installed member that declares it in ``RECV_GROUPS``
+        and accepts the intent's control type, so a cut addresses one
+        concrete source→recipient pair (§3.7). A control carrying a
+        non-null ``cab_id`` filters to that cab's members; ``cab_id``
+        ``None`` is a train-wide assertion reaching every member. A known
+        group with no installed member expands to nothing — the wire is
+        simply not fitted, and the recipient doctrine of §3.7 leaves
+        nothing to stale. A target outside the resolved vocabulary is a
+        wiring bug and raises rather than dropping the intent.
         """
 
         if intent.target in self._equipment:
             return (intent.target,)
-        if intent.target == "all_equipments" and isinstance(intent.control, CabStateControl):
+        if intent.target not in KNOWN_TARGET_GROUPS:
+            raise ValueError(
+                f"unknown intent target {intent.target!r} from {intent.source!r}; "
+                "not an installed key or declared group"
+            )
+        if intent.target == TARGET_ALL_EQUIPMENTS:
+            if not isinstance(intent.control, CabStateControl):
+                raise ValueError(
+                    f"cab broadcast from {intent.source!r} carries "
+                    f"{type(intent.control).__name__}, expected CabStateControl"
+                )
             return tuple(
                 key
                 for key, equipment in self._equipment.items()
-                if getattr(equipment, "observe_cab_state", None) is not None
+                if isinstance(equipment, CabStateObserver)
             )
-        if intent.target == "driving_system" and isinstance(intent.control, DrivingSystemControl):
-            cab_id = intent.control.cab_id
-            return tuple(
-                key
-                for key, equipment in self._equipment.items()
-                if isinstance(equipment, DrivingSystem) and equipment.cab_id == cab_id
-            )
-        if intent.target == "stcs_atp":
-            cab_id = intent.control.cab_id if isinstance(intent.control, StcsAtpControl) else None
-            return tuple(
-                key
-                for key, equipment in self._equipment.items()
-                if isinstance(equipment, StcsAtpBase)
-                and (cab_id is None or equipment.cab_id == cab_id)
-            )
-        if intent.target == "switch_box" and isinstance(intent.control, SwitchBoxControl):
-            return tuple(
-                key
-                for key, equipment in self._equipment.items()
-                if isinstance(equipment, SwitchBox) and equipment.cab_id == intent.control.cab_id
-            )
-        return ()
+        cab_id = getattr(intent.control, "cab_id", None)
+        recipients: list[str] = []
+        for key, equipment in self._equipment.items():
+            control_cls = equipment.RECV_GROUPS.get(intent.target)
+            if control_cls is None:
+                # The group is known but this member is not wired to it.
+                continue
+            if not isinstance(intent.control, control_cls):
+                raise ValueError(
+                    f"intent from {intent.source!r} to group {intent.target!r} carries "
+                    f"{type(intent.control).__name__}, expected {control_cls.__name__}"
+                )
+            if cab_id is not None and equipment.cab_id != cab_id:
+                continue
+            recipients.append(key)
+        return tuple(recipients)
 
     def _equipment_snapshot(self) -> tuple[EquipmentSnapshot, ...]:
         """Group per-instance snapshots by type key for the train snapshot.
@@ -615,7 +636,7 @@ class Train:
                 type=equipment.type,
                 key=key,
                 state=equipment.read_state(),
-                cab_id=getattr(equipment, "cab_id", None),
+                cab_id=equipment.cab_id,
             )
             for key, equipment in self._equipment.items()
         )

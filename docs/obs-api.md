@@ -275,19 +275,27 @@ the left. A `1` activates the corresponding state and a `0` clears it.
 Positions omitted from a shorter string retain their current values. Reset
 clears train-in states. Bits beyond the selected equipment layout are ignored.
 
+Protection braking follows fail-safe wiring levels: the `emergency_brake_*`
+and `maximum_service_brake_7` lines command braking when low and the
+`service_brake_*` lines when high, and every brake row actuates only while
+`cut_off_traction` is high. Each STCS instance re-asserts its actuated effort
+on every intent pass; efforts sum across rows and instances, clamp to a
+train-total brake of 1.0, oppose the current motion, and produce no force at
+standstill.
+
 ##### Duo train-in bits
 
 | Bit index | Train-in state | Meaning |
 | --------- | -------------- | ------- |
-| 0 | `emergency_brake_1` | Emergency brake 1 assertion. |
-| 1 | `emergency_brake_2` | Emergency brake 2 assertion. |
-| 2 | `maximum_service_brake_7` | Applies full motion-opposing protection braking on every step, in either direction, alongside the driver. The force is zero at standstill, the train stops within a step, and clearing the bit releases the brake. |
+| 0 | `emergency_brake_1` | Emergency brake 1 line, active-low: while `cut_off_traction` is high, `0` commands 0.7 protection-brake effort; `1` releases it. |
+| 1 | `emergency_brake_2` | Emergency brake 2 line, active-low: while `cut_off_traction` is high, `0` commands 0.7 protection-brake effort; `1` releases it. |
+| 2 | `maximum_service_brake_7` | Maximum service brake line, active-low: while `cut_off_traction` is high, `0` commands 0.7 motion-opposing protection-brake effort alongside the driver — zero force at standstill, the train stops within a step; `1` releases it. |
 | 3 | `ato_enable` | ATO enable assertion. |
 | 4 | `turnback_activation` | Turnback activation assertion. |
 | 5 | `powerless_passed_command` | Powerless-passed command assertion. |
-| 6 | `cut_off_traction` | Resets the addressed cab's driving system to `off` / `off` / `0.0` and sets legacy drive demand to zero during equipment-intent resolution and before each physics step. Once cleared, the driving system can be commanded again; drive demand remains zero until explicitly changed. |
-| 7 | `service_brake_4` | Service brake 4 assertion. |
-| 8 | `service_brake_1` | Service brake 1 assertion. |
+| 6 | `cut_off_traction` | Resets the addressed cab's driving system to `off` / `off` / `0.0` and sets legacy drive demand to zero during equipment-intent resolution and before each physics step. Once cleared, the driving system can be commanded again; drive demand remains zero until explicitly changed. While high it also gates the protection-brake actuation of the emergency- and service-brake lines. |
+| 7 | `service_brake_4` | Service brake 4 line, active-high: while `cut_off_traction` is high, `1` commands 0.4 protection-brake effort; `0` releases it. |
+| 8 | `service_brake_1` | Service brake 1 line, active-high: while `cut_off_traction` is high, `1` commands 0.1 protection-brake effort; `0` releases it. |
 | 9 | `open_left_door_permit_1` | Left-door opening permit 1 assertion. |
 | 10 | `open_left_door_permit_2` | Left-door opening permit 2 assertion. |
 | 11 | `open_right_door_permit_1` | Right-door opening permit 1 assertion. |
@@ -301,15 +309,15 @@ clears train-in states. Bits beyond the selected equipment layout are ignored.
 
 | Bit index | Train-in state | Meaning |
 | --------- | -------------- | ------- |
-| 0 | `emergency_brake_1` | Emergency brake 1 assertion. |
-| 1 | `emergency_brake_2` | Emergency brake 2 assertion. |
-| 2 | `maximum_service_brake_7` | Applies full motion-opposing protection braking on every step, in either direction, alongside the driver. The force is zero at standstill, the train stops within a step, and clearing the bit releases the brake. |
+| 0 | `emergency_brake_1` | Emergency brake 1 line, active-low: while `cut_off_traction` is high, `0` commands 0.7 protection-brake effort; `1` releases it. |
+| 1 | `emergency_brake_2` | Emergency brake 2 line, active-low: while `cut_off_traction` is high, `0` commands 0.7 protection-brake effort; `1` releases it. |
+| 2 | `maximum_service_brake_7` | Maximum service brake line, active-low: while `cut_off_traction` is high, `0` commands 0.7 motion-opposing protection-brake effort alongside the driver — zero force at standstill, the train stops within a step; `1` releases it. |
 | 3 | `ato_enable` | ATO enable assertion. |
 | 4 | `turnback_activation` | Turnback activation assertion. |
 | 5 | `powerless_passed_command` | Powerless-passed command assertion. |
-| 6 | `cut_off_traction` | Resets the addressed cab's driving system to `off` / `off` / `0.0` and sets legacy drive demand to zero during equipment-intent resolution and before each physics step. Once cleared, the driving system can be commanded again; drive demand remains zero until explicitly changed. |
-| 7 | `service_brake_4` | Service brake 4 assertion. |
-| 8 | `service_brake_1` | Service brake 1 assertion. |
+| 6 | `cut_off_traction` | Resets the addressed cab's driving system to `off` / `off` / `0.0` and sets legacy drive demand to zero during equipment-intent resolution and before each physics step. Once cleared, the driving system can be commanded again; drive demand remains zero until explicitly changed. While high it also gates the protection-brake actuation of the emergency- and service-brake lines. |
+| 7 | `service_brake_4` | Service brake 4 line, active-high: while `cut_off_traction` is high, `1` commands 0.4 protection-brake effort; `0` releases it. |
+| 8 | `service_brake_1` | Service brake 1 line, active-high: while `cut_off_traction` is high, `1` commands 0.1 protection-brake effort; `0` releases it. |
 | 9 | `powerless_passed_select` | Powerless-passed selection assertion. |
 | 10 | `open_left_door_permit_1` | Left-door opening permit 1 assertion. |
 | 11 | `open_left_door_permit_2` | Left-door opening permit 2 assertion. |
@@ -321,10 +329,10 @@ clears train-in states. Bits beyond the selected equipment layout are ignored.
 
 | Bit | Train-out state | Meaning |
 | ---: | --------------- | ------- |
-| 0 | `emergency_brake_1_inner_feedback` | Active-low feedback for `emergency_brake_1`. |
-| 1 | `emergency_brake_2_inner_feedback` | Active-low feedback for `emergency_brake_2`. |
-| 2 | `emergency_brake_feedback` | NAND feedback: false when both emergency brakes are active; true otherwise. |
-| 3 | `service_brake_7_feedback` | Active-low feedback for `maximum_service_brake_7`. |
+| 0 | `emergency_brake_1_inner_feedback` | Derived: inverts the `emergency_brake_1` line level; high while that bit is `0` (that brake commanding). |
+| 1 | `emergency_brake_2_inner_feedback` | Derived: inverts the `emergency_brake_2` line level; high while that bit is `0` (that brake commanding). |
+| 2 | `emergency_brake_feedback` | Derived: NAND of the two emergency-brake line levels; low only while both bits are `1` (both released), high as soon as either is `0`. |
+| 3 | `service_brake_7_feedback` | Derived: inverts the `maximum_service_brake_7` line level; high while that bit is `0` (that brake commanding). |
 | 4 | `cab_activation` | Cab activation state. |
 | 5 | `direction_handle_forward_1` | Forward direction handle state; same value as bit 6. |
 | 6 | `direction_handle_forward_2` | Duplicate forward direction handle wire; same value as bit 5. |
@@ -356,10 +364,10 @@ clears train-in states. Bits beyond the selected equipment layout are ignored.
 
 | Bit | Train-out state | Meaning |
 | ---: | --------------- | ------- |
-| 0 | `emergency_brake_1_inner_feedback` | Active-low feedback for `emergency_brake_1`. |
-| 1 | `emergency_brake_2_inner_feedback` | Active-low feedback for `emergency_brake_2`. |
-| 2 | `emergency_brake_feedback` | NAND feedback: false when both emergency brakes are active; true otherwise. |
-| 3 | `service_brake_7_feedback` | Active-low feedback for `maximum_service_brake_7`. |
+| 0 | `emergency_brake_1_inner_feedback` | Derived: inverts the `emergency_brake_1` line level; high while that bit is `0` (that brake commanding). |
+| 1 | `emergency_brake_2_inner_feedback` | Derived: inverts the `emergency_brake_2` line level; high while that bit is `0` (that brake commanding). |
+| 2 | `emergency_brake_feedback` | Derived: NAND of the two emergency-brake line levels; low only while both bits are `1` (both released), high as soon as either is `0`. |
+| 3 | `service_brake_7_feedback` | Derived: inverts the `maximum_service_brake_7` line level; high while that bit is `0` (that brake commanding). |
 | 4 | `cab_activation` | Cab activation state. |
 | 5 | `direction_handle_forward_1` | Forward direction handle state; same value as bit 6. |
 | 6 | `direction_handle_forward_2` | Duplicate forward direction handle wire; same value as bit 5. |

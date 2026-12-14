@@ -22,14 +22,16 @@ from __future__ import annotations
 
 from ..controls import StcsAtpControl, SwitchBoxControl
 from ..snapshots import SwitchBoxSnapshot
-from .base import EquipmentIntent, TrainMotion
+from .base import TARGET_STCS_ATP, TARGET_SWITCH_BOX, Equipment, EquipmentIntent
 
 
-class SwitchBox:
+class SwitchBox(Equipment[SwitchBoxControl]):
     """A cab's three-position system-selection switch."""
 
     type = "switch_box"
     POSITIONS = ("c2", "auto", "cbtc")
+    EMITS = frozenset({TARGET_STCS_ATP})
+    RECV_GROUPS = {TARGET_SWITCH_BOX: SwitchBoxControl}
 
     def __init__(
         self,
@@ -94,9 +96,6 @@ class SwitchBox:
         self._c2_authorized = self._initial_c2_authorized
         self._cbtc_authorized = self._initial_cbtc_authorized
 
-    def step(self, dt: float, motion: TrainMotion) -> None:
-        pass
-
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         c2_active = self._position == "c2" or (
             self._position == "auto" and self._c2_authorized and not self._cbtc_authorized
@@ -107,7 +106,7 @@ class SwitchBox:
         return (
             EquipmentIntent(
                 source=self._key,
-                target="stcs_atp",
+                target=TARGET_STCS_ATP,
                 control=StcsAtpControl(
                     cab_id=self._cab_id,
                     system_switch=self._position,

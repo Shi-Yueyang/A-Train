@@ -475,7 +475,13 @@ cab while moving, including during braking and when holding speed; at
 standstill it is off unless traction is being applied to start in a direction.
 While that STCS instance's `cut_off_traction` input is high, it continuously
 resets the driving system on the same cab to `off` / `off` / `0.0` and asserts
-zero train-wide legacy drive demand. Both effects route through the train
+zero train-wide legacy drive demand. Within that same gate it actuates
+protection brakes from its train-in levels — `emergency_brake_1`,
+`emergency_brake_2`, and `maximum_service_brake_7` command 0.7 effort while
+low (active-low fail-safe lines), `service_brake_4` and `service_brake_1`
+command 0.4 and 0.1 while high — as ordinary driver intents re-asserted every
+pass, summed with the driving systems and clamped to one train-wide brake
+effort. Both effects route through the train
 aggregate and respect their source-to-target link cuts. The drive-demand
 assertion takes effect on equipment-intent resolution, including before each
 physics step. When the input goes low, the driving system can be commanded
@@ -500,7 +506,7 @@ Implement the train model in `domain/train.py` as the aggregate that owns one
 train's mutable state. Keep calculations that do not require aggregate state
 in `domain/physics.py`, keep cab activation and facing state on the aggregate
 itself, and
-keep door, BTM, ATP-brake, and driving-system behavior in `domain/equipment.py`. The
+keep door, BTM, ATP-brake, and driving-system behavior in `domain/equipment/`. The
 simulation core calls only a
 small aggregate API:
 
@@ -576,31 +582,56 @@ accept plain-value controls or deliveries, and create its own immutable
 snapshot. It must not import adapters, access the simulation clock,
 or modify train physical state directly.
 
+The interface is nominal: every component inherits the `Equipment` abstract
+base, bound to its control type (`class Door(Equipment[DoorControl])`), so an
+incomplete lifecycle fails at instantiation, not at first use. `apply_control`,
+`read_state`, `reset`, `type`, `key`, and `cab_id` (train-wide units declare
+`cab_id = None`) are abstract; `step` and `emit_intents` carry neutral
+defaults. Wiring is declared as class metadata: `EMITS` lists the target
+groups the component asserts intents into, and `RECV_GROUPS` maps the groups
+it accepts to the control type each carries. Cab-state mirroring is a second
+nominal capability: components that observe cab activation inherit
+`CabStateObserver` and implement `observe_cab_state`. The aggregate validates
+declared groups against the shared target vocabulary at construction and
+expands group targets from the installed `RECV_GROUPS` declarations at
+delivery, so a mis-declared wire is a construction error, never a silently
+dropped intent.
+
 ```text
-Equipment component
-  key                       # equipment type identifier
-      apply_control(...)        # receives the component's typed control object
-                  step(dt, motion)           # tick hook with an immutable motion observation
-      emit_intents()            # reference-free requests for train-level effects
+Equipment component (ABC, generic over its control type)
+  type, key, cab_id             # identity and cab scope (None = train-wide)
+  EMITS, RECV_GROUPS            # declared intent-group wiring
+  apply_control(...)            # receives the component's typed control object
+  step(dt, motion)              # tick hook with an immutable motion observation
+  emit_intents()                # reference-free requests for train-level effects
   read_state()
   reset()
 ```
 
-An intent identifies a source equipment key, a target equipment key or the
-reserved `train` target, and a control object accepted directly by the target's
-`apply_control()` method. Equipment never holds references to other equipment
-and never applies an intent itself. The aggregate coordinates components in a
-documented, stable order: apply accepted controls, call equipment step hooks
-with the same pre-integration motion state, collect and resolve intents,
-advance train dynamics, then construct the snapshot. New equipment such as
-vigilance, pantograph control, or passenger systems can be added by implementing
-this interface and extending the aggregate's configuration and snapshot types.
-Do not add protocol-specific behavior to an equipment component; adapters
-translate protocol data into equipment commands and publish snapshot data.
+An intent identifies a source equipment key, a target equipment key, a
+declared group, or the reserved `train` target, and a control object accepted
+directly by the target's `apply_control()` method. A known group with no
+fitted member expands to nothing — an optional device simply is not wired
+(§3.7) — while an unknown target raises. Equipment never holds references to
+other equipment and never applies an intent itself. The aggregate coordinates
+components in a documented, stable order: apply accepted controls, call
+equipment step hooks with the same pre-integration motion state, collect and
+resolve intents, advance train dynamics, then construct the snapshot. New
+equipment such as vigilance, pantograph control, or passenger systems can be
+added by implementing this interface and extending the aggregate's
+configuration and snapshot types. Do not add protocol-specific behavior to an
+equipment component; adapters translate protocol data into equipment commands
+and publish snapshot data.
 
 The driving system's speed planning is isolated behind a replaceable
-`DrivingLaw` interface (`domain/equipment/driving_law.py`), armed at runtime
-through `control_mode`; the registered set is manual plus one entry per law.
+`DrivingLaw` interface in the `domain/control_laws/` package — one module per
+law plus an explicit `CONTROL_LAWS` registry, mirroring the equipment
+factory table — armed at runtime through `control_mode`; the registered set
+is manual plus one entry per law. Laws read one frozen `LawInput`
+observation (motion, declared targets, cab facing; future observables such
+as movement authority or gradient arrive as optional fields without
+touching any existing law's signature) and live outside the equipment
+package because they are planning rules, not wired components.
 Each law declares its label and target fields, and the equipment validates
 every command against the armed law's declared targets, rejecting unknown
 law names and foreign targets at the boundary. The driving system keeps the
@@ -913,7 +944,9 @@ train-simulator/
 │   │   ├── __init__.py             # Public domain types.
 │   │   ├── train.py                # Train aggregate and stable per-step update entry point.
 │   │   ├── physics.py              # Drive force, acceleration, speed, and position calculations.
-│   │   ├── equipment.py            # Doors, BTM, and ATP-brake equipment behavior.
+│   │   ├── equipment/              # Doors, BTM, driving systems, ATP-brake, and switch-box equipment.
+│   │   ├── control_laws/           # Speed-planning laws and the explicit CONTROL_LAWS registry.
+│   │   ├── motion.py               # Frozen TrainMotion observation shared by equipment and laws.
 │   │   └── signals.py              # Linear-track signal state and signal-aspect rules.
 │   │
 │   ├── telegram/                   # Pure CTCS balise telegram codec (JSON object to frame user-data bytes).

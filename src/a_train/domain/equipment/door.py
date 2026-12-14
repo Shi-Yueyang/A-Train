@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from ..controls import DoorControl, StcsAtpControl
 from ..snapshots import DoorSnapshot
-from .base import EquipmentIntent, TrainMotion
+from .base import TARGET_STCS_ATP, Equipment, EquipmentIntent
 
 
-class Door:
+class Door(Equipment[DoorControl]):
     """One train door whose state changes immediately when commanded."""
 
     type = "door"
+    EMITS = frozenset({TARGET_STCS_ATP})
 
     def __init__(self, key: str, *, initial_state: str = "closed", side: str | None = None) -> None:
         if initial_state not in ("open", "closed"):
@@ -27,6 +28,10 @@ class Door:
         return self._key
 
     @property
+    def cab_id(self) -> None:
+        return None
+
+    @property
     def closed(self) -> bool:
         return self._state == "closed"
 
@@ -41,9 +46,6 @@ class Door:
     def reset(self) -> None:
         self._state = self._initial
 
-    def step(self, dt: float, motion: TrainMotion) -> None:
-        pass
-
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         if self._side is None:
             return ()
@@ -53,4 +55,4 @@ class Door:
             if self._side == "left"
             else StcsAtpControl(right_door_open=opened)
         )
-        return (EquipmentIntent(source=self._key, target="stcs_atp", control=control),)
+        return (EquipmentIntent(source=self._key, target=TARGET_STCS_ATP, control=control),)
