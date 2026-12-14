@@ -1,11 +1,9 @@
 """Train-facing equipment components and their factory registry."""
 
+from ..facts import FACT_TOPICS
 from .base import (
-    KNOWN_TARGET_GROUPS,
+    KNOWN_TARGETS,
     TARGET_ALL_EQUIPMENTS,
-    TARGET_DRIVING_SYSTEM,
-    TARGET_STCS_ATP,
-    TARGET_SWITCH_BOX,
     TARGET_TRAIN,
     CabStateObserver,
     Equipment,
@@ -23,29 +21,29 @@ from .registry import (
     STCS_ATP_TYPES,
 )
 from .switch_box import SwitchBox
+from .tcr import Tcr
 
 __all__ = [
     "Btm",
     "CabStateObserver",
     "EQUIPMENT_CLASSES",
+    "FACT_TOPICS",
+    "KNOWN_TARGETS",
     "OBS_TYPES",
     "STCS_ATP_TYPES",
     "Door",
     "DrivingSystem",
-    "KNOWN_TARGET_GROUPS",
     "EQUIPMENT_FACTORIES",
     "Equipment",
     "EquipmentContext",
     "EquipmentIntent",
     "ObsEquipment",
     "TARGET_ALL_EQUIPMENTS",
-    "TARGET_DRIVING_SYSTEM",
-    "TARGET_STCS_ATP",
-    "TARGET_SWITCH_BOX",
     "TARGET_TRAIN",
     "StcsAtpBase",
     "StcsAtpDuo",
     "StcsAtpSolo",
     "SignalDefinition",
     "SwitchBox",
+    "Tcr",
 ]

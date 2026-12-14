@@ -87,6 +87,19 @@ class DrivingSystemSnapshot:
 
 
 @dataclass(frozen=True)
+class TcrSnapshot:
+    """Read-only view of one cab's track-circuit reader.
+
+    ``None`` means the reader has not been set since reset; an empty
+    ``carry_frequency`` is a real level: no carrier (no-code section).
+    """
+
+    cab_id: int = 0
+    low_frequency: str | None = None
+    carry_frequency: str | None = None
+
+
+@dataclass(frozen=True)
 class SwitchBoxSnapshot:
     """Read-only view of one cab's system-selection switch box state."""
 

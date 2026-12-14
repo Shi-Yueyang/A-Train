@@ -76,6 +76,8 @@ def _obs_equipment_entry(entry: Any) -> dict[str, Any]:
     state = _serialize_equipment_state(entry.state)
     if entry.type == "btm":
         wire_state = {"b64": state["payload_b64"], "cnt": state["received_count"]}
+    elif entry.type == "tcr":
+        wire_state = {"low_freq": state["low_frequency"], "carry_freq": state["carry_frequency"]}
     else:
         # STCS ATP ships only the feedback lines to OBS; the raw command and
         # named state maps stay in REST/WebSocket (obs-api.md §3.1).

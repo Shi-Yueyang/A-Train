@@ -15,6 +15,7 @@ from .equipment import (
     StcsAtpDuo,
     StcsAtpSolo,
     SwitchBox,
+    Tcr,
 )
 from .physics import (
     integrate,
@@ -30,6 +31,7 @@ from .snapshots import (
     DoorSnapshot,
     DrivingSystemSnapshot,
     SwitchBoxSnapshot,
+    TcrSnapshot,
     TrainSnapshot,
 )
 from .train import ControlResult, EquipmentControl, Train, TrainConfig, TrainControl
@@ -49,6 +51,8 @@ __all__ = [
     "StcsAtpSolo",
     "SwitchBox",
     "SwitchBoxSnapshot",
+    "Tcr",
+    "TcrSnapshot",
     "Train",
     "TrainConfig",
     "TrainControl",

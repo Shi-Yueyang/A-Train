@@ -12,12 +12,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from .base import TARGET_STCS_ATP, Equipment, EquipmentContext
+from ..controls import StcsAtpControl
+from .base import Equipment, EquipmentContext
 from .btm import Btm
 from .door import Door
 from .driving_system import DrivingSystem
 from .obs import ObsEquipment, StcsAtpDuo, StcsAtpSolo
 from .switch_box import SwitchBox
+from .tcr import Tcr
 
 EQUIPMENT_FACTORIES: dict[str, Callable[..., Equipment[Any]]] = {}
 
@@ -36,6 +38,22 @@ def _create_door(
 
 def _create_btm(key: str, _ctx: EquipmentContext, *, cab_id: int) -> Btm:
     return Btm(key, cab_id)
+
+
+def _create_tcr(
+    key: str,
+    _ctx: EquipmentContext,
+    *,
+    cab_id: int,
+    initial_low_frequency: str | None = None,
+    initial_carry_frequency: str | None = None,
+) -> Tcr:
+    return Tcr(
+        key,
+        cab_id=cab_id,
+        initial_low_frequency=initial_low_frequency,
+        initial_carry_frequency=initial_carry_frequency,
+    )
 
 
 def _create_stcs_atp_duo(
@@ -102,6 +120,7 @@ EQUIPMENT_FACTORIES.update(
     {
         "door": _create_door,
         "btm": _create_btm,
+        "tcr": _create_tcr,
         "obs_stcs_atp_duo": _create_stcs_atp_duo,
         "obs_stcs_atp_solo": _create_stcs_atp_solo,
         "driving_system": _create_driving_system,
@@ -113,7 +132,7 @@ EQUIPMENT_FACTORIES.update(
 # so the API adapter can read an equipment type's control metadata (coercion
 # hints) from snapshot entries without per-type code.
 EQUIPMENT_CLASSES: dict[str, type[Equipment[Any]]] = {
-    cls.type: cls for cls in (Door, Btm, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
+    cls.type: cls for cls in (Door, Btm, Tcr, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
 }
 
 # Family type names derived from the declared class tree, so adapters
@@ -121,7 +140,7 @@ EQUIPMENT_CLASSES: dict[str, type[Equipment[Any]]] = {
 OBS_TYPES: frozenset[str] = frozenset(
     cls.type for cls in EQUIPMENT_CLASSES.values() if issubclass(cls, ObsEquipment)
 )
-# Types that receive the ATP signal through the stcs_atp feedback group.
+# Types whose operator control accepts the raw ATP bit-string command.
 STCS_ATP_TYPES: frozenset[str] = frozenset(
-    cls.type for cls in EQUIPMENT_CLASSES.values() if TARGET_STCS_ATP in cls.RECV_GROUPS
+    cls.type for cls in EQUIPMENT_CLASSES.values() if cls.CONTROL_TYPE is StcsAtpControl
 )

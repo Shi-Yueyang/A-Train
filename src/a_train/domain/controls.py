@@ -20,6 +20,19 @@ class BtmControl:
 
 
 @dataclass(frozen=True)
+class TcrControl:
+    """A track-circuit reader's coding state update.
+
+    Both fields are optional; at least one must be set. ``low_frequency`` is
+    one of the TCR low-frequency code names, ``carry_frequency`` one of the
+    carrier names — the empty string means no carrier (no-code section).
+    """
+
+    low_frequency: str | None = None
+    carry_frequency: str | None = None
+
+
+@dataclass(frozen=True)
 class CabStateControl:
     """Native state observed by equipment associated with one cab."""
 
@@ -30,47 +43,40 @@ class CabStateControl:
 
 @dataclass(frozen=True)
 class StcsAtpControl:
-    """The complete writable surface of one ``obs_stcs_atp_duo_<cab_id>`` instance.
+    """The operator-writable surface of one STCS ATP instance (§3.5).
 
-    Every field is optional; ``None`` leaves that state unchanged. ``command``
-    is the raw ATP-to-train bit string; the door fields are observed door
-    state fed back by the doors through the intent resolver. The handle
-    fields are one driving system's full handle state, asserted per cab
-    through the intent resolver; STCS projects the handle positions onto its
-    direction/traction mirror bits at ingest. ``train_out_signal`` is a raw
-    train-to-ATP bit assertion from the API; the simulator re-derives
+    Every field is optional; ``None`` leaves that state unchanged. Peer
+    equipment state (doors, handles, switch boxes) is NOT part of this
+    control: it arrives as facts on the intent bus, interpreted by the
+    instance's ``receive_fact`` (§3.6), so this type is exactly the
+    externally settable contract the REST/WebSocket and ATP adapters see.
+
+    ``command`` is the raw ATP-to-train bit string. ``train_out_signal`` is
+    a raw train-to-ATP bit assertion from the API; the simulator re-derives
     state-derived feedback bits after applying it unless a bit is blocked, so
     unblocked derived bits keep reflecting real train state and blocked or
     train-originated bits persist as asserted.
     ``block``/``unblock`` freeze or resume the simulator's derivation of the
-    named derived train-out signals (all-or-nothing validation). ``system_switch``
-    is one switch box position assert, delivered through the stcs_atp feedback
-    group and mirrored to the matching cab's one-hot ``system_switch_*`` bits.
+    named derived train-out signals (all-or-nothing validation).
     ``analogue_out`` is a sparse channel-index to value update of the
     instance's numeric feedback array (indices beyond ``analogue_channels``
     are rejected).
     """
 
     command: str | None = None
-    left_door_open: bool | None = None
-    right_door_open: bool | None = None
-    cab_id: int | None = None
-    direction: str | None = None
-    mode: str | None = None
     train_out_signal: str | None = None
     train_in_signals: dict[str, bool] | None = None
     train_out_signals: dict[str, bool] | None = None
     block: tuple[str, ...] | None = None
     unblock: tuple[str, ...] | None = None
-    system_switch: str | None = None
     analogue_out: dict[int, float] | None = field(default=None, metadata={"keys": "int"})
 
 
 @dataclass(frozen=True)
 class SwitchBoxControl:
-    """A cab switch-box state update."""
+    """A cab switch-box state update (operator surface; the ATP
+    authorization wire arrives as an ``AtpC2Authorization`` fact)."""
 
-    cab_id: int | None = None
     position: str | None = None
     c2_authorized: bool | None = None
     cbtc_authorized: bool | None = None
@@ -80,9 +86,10 @@ class SwitchBoxControl:
 class DrivingSystemControl:
     """Driving control law selection, targets, and manual handles of one
     cab's driving system. ``control_mode`` is ``"manual"`` or a registered
-    control law name; law targets must be declared by that law."""
+    control law name; law targets must be declared by that law. The ATP
+    traction cut arrives as a ``TractionCut`` fact (§3.6), never through
+    this control."""
 
-    cab_id: int | None = None
     control_mode: str | None = None
     mode: str | None = None
     direction: str | None = None
@@ -116,6 +123,6 @@ class TrainControl:
 
 
 EquipmentControl = (
-    DoorControl | BtmControl | StcsAtpControl | DrivingSystemControl | SwitchBoxControl
+    DoorControl | BtmControl | TcrControl | StcsAtpControl | DrivingSystemControl | SwitchBoxControl
 )
 Control = EquipmentControl | CabStateControl | TrainControl | DriverControl

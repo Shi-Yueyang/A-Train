@@ -5,14 +5,16 @@ class inherits, bound to its own control type (``class Door(Equipment[
 DoorControl])``). Two class-level declarations make the equipment-wire
 topology inspectable instead of implicit (§3.6):
 
-- ``EMITS``: the target groups an instance asserts intents into.
-- ``RECV_GROUPS``: the target groups it accepts, mapped to the control
-  type each group carries.
+- ``EMITS``: the producer-named fact terminals an instance asserts, plus
+  the native ``train`` target for effort requests.
+- ``SUBSCRIBES``: the fact terminals whose facts this instance interprets.
 
-The train aggregate validates declared group names against
-``KNOWN_TARGET_GROUPS`` at construction, expands group targets to installed
-recipients at delivery, and raises on a target outside the vocabulary, so a
-mis-declared wire is a loud defect, never a silently dropped intent.
+A fact states what happened at the producer's output in the producer's own
+vocabulary (``domain/facts.py``); the subscriber decides what it means. The
+train aggregate validates declared terminal names against ``KNOWN_TARGETS``
+at construction, expands terminals to installed subscribers at delivery,
+and raises on an unknown terminal or a wrong fact type, so a mis-declared
+wire is a loud defect, never a silently dropped fact.
 """
 
 from __future__ import annotations
@@ -21,40 +23,34 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Generic, TypeVar
 
-from ..controls import CabStateControl, Control, EquipmentControl
+from ..controls import CabStateControl, EquipmentControl
+from ..facts import FACT_TOPICS
 from ..motion import TrainMotion
 
 EquipmentControlT = TypeVar("EquipmentControlT", bound=EquipmentControl)
 
-# Intent target groups: the shared bus names equipment declares in
-# ``EMITS``/``RECV_GROUPS``. ``train`` and ``all_equipments`` are native:
-# the aggregate resolves them itself (driver/train controls, and the
-# cab-state broadcast to ``CabStateObserver`` instances). An intent may also
-# target one equipment by its exact key with no declaration; equipment
-# reachability is per concrete wire (§3.7).
+# Native bus targets the aggregate resolves itself: ``train`` receives
+# effort requests (driver demands, train controls), and ``all_equipments``
+# broadcasts native cab state to ``CabStateObserver`` instances. Fact
+# terminals come from ``FACT_TOPICS``; each is one producer's output named
+# by that producer, so no source ever names a consumer.
 TARGET_TRAIN = "train"
 TARGET_ALL_EQUIPMENTS = "all_equipments"
-TARGET_STCS_ATP = "stcs_atp"
-TARGET_DRIVING_SYSTEM = "driving_system"
-TARGET_SWITCH_BOX = "switch_box"
-KNOWN_TARGET_GROUPS = frozenset(
-    {
-        TARGET_TRAIN,
-        TARGET_ALL_EQUIPMENTS,
-        TARGET_STCS_ATP,
-        TARGET_DRIVING_SYSTEM,
-        TARGET_SWITCH_BOX,
-    }
-)
+KNOWN_TARGETS = frozenset(FACT_TOPICS) | frozenset({TARGET_TRAIN, TARGET_ALL_EQUIPMENTS})
 
 
 @dataclass(frozen=True)
 class EquipmentIntent:
-    """A reference-free request for the train aggregate to resolve."""
+    """A reference-free assertion for the train aggregate to resolve.
+
+    ``payload`` is either a state fact (delivered to terminal subscribers
+    via ``receive_fact``), an effort request to the train, or the native
+    ``CabStateControl`` broadcast.
+    """
 
     source: str
     target: str
-    control: Control
+    payload: Any
 
 
 class Equipment(ABC, Generic[EquipmentControlT]):
@@ -65,10 +61,13 @@ class Equipment(ABC, Generic[EquipmentControlT]):
     be constructed; ``step`` and ``emit_intents`` carry neutral defaults
     because "no tick behavior" and "no asserted state" are the honest
     defaults, while ``reset`` has no neutral answer and stays abstract.
+    ``receive_fact`` has a neutral answer (unsubscribed equipment never
+    receives one) so it stays concrete; subscribers override and dispatch
+    on the fact types of their declared ``SUBSCRIBES`` terminals.
     """
 
     EMITS: ClassVar[frozenset[str]] = frozenset()
-    RECV_GROUPS: ClassVar[dict[str, type]] = {}
+    SUBSCRIBES: ClassVar[frozenset[str]] = frozenset()
     # The typed control dataclass an instance exposes to external control
     # requests; the aggregate maps request params onto its fields generically.
     CONTROL_TYPE: ClassVar[type]
@@ -113,8 +112,19 @@ class Equipment(ABC, Generic[EquipmentControlT]):
 
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         """Level assertions of this unit's current state onto its declared
-        ``EMITS`` groups; equipment wired to nothing asserts nothing."""
+        ``EMITS`` terminals; equipment wired to nothing asserts nothing."""
         return ()
+
+    def receive_fact(self, topic: str, fact: Any) -> None:
+        """Interpret one fact asserted on a subscribed terminal (§3.6).
+
+        The producer only stated what happened at its own output; mapping
+        it onto this device's state is entirely this device's decision.
+        """
+
+        raise NotImplementedError(
+            f"{type(self).__name__} declares no subscription for terminal {topic!r}"
+        )
 
 
 class CabStateObserver(ABC):

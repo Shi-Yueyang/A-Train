@@ -5,26 +5,33 @@ from __future__ import annotations
 import math
 
 from ..control_laws import CONTROL_LAWS, DrivingLaw, DrivingTargets, LawInput
-from ..controls import DriverControl, DrivingSystemControl, StcsAtpControl
+from ..controls import DriverControl, DrivingSystemControl
+from ..facts import (
+    TOPIC_HANDLE_POSITION,
+    TOPIC_TRACTION_CUT,
+    HandlePosition,
+    TractionCut,
+)
 from ..motion import TrainMotion
 from ..physics import is_finite, is_positive_finite
 from ..snapshots import DrivingControlOption, DrivingSystemSnapshot
-from .base import (
-    TARGET_DRIVING_SYSTEM,
-    TARGET_STCS_ATP,
-    TARGET_TRAIN,
-    Equipment,
-    EquipmentIntent,
-)
+from .base import TARGET_TRAIN, Equipment, EquipmentIntent
 
 
 class DrivingSystem(Equipment[DrivingSystemControl]):
-    """A cab's mode, direction, and acceleration handles."""
+    """A cab's mode, direction, and acceleration handles.
+
+    It asserts its effective handle positions on the ``handle_position``
+    terminal (panels mirror them as they see fit) and subscribes to the
+    ``traction_cut`` protection level, resetting its own handles when an ATP
+    cuts traction (§3.6). Effort requests to the train stay targeted
+    demands: the driving system is the train's actuator.
+    """
 
     type = "driving_system"
     CONTROL_TYPE = DrivingSystemControl
-    EMITS = frozenset({TARGET_STCS_ATP, TARGET_TRAIN})
-    RECV_GROUPS = {TARGET_DRIVING_SYSTEM: DrivingSystemControl}
+    EMITS = frozenset({TOPIC_HANDLE_POSITION, TARGET_TRAIN})
+    SUBSCRIBES = frozenset({TOPIC_TRACTION_CUT})
     MODES = ("traction", "off", "brake")
     DIRECTIONS = ("forward", "off", "backward")
     # The selectable control surface: manual plus every registered law,
@@ -233,12 +240,27 @@ class DrivingSystem(Equipment[DrivingSystemControl]):
         self._direction = direction
         self._acceleration = acceleration
 
+    def receive_fact(self, topic: str, fact: object) -> None:
+        if not isinstance(fact, TractionCut):
+            raise ValueError(f"driving system terminal {topic!r} expected TractionCut")
+        if not fact.cut:
+            return
+        # A cut level returns this system to the operator-neutral state,
+        # disarming any law exactly like a manual all-off command (§3.5).
+        self._manual_mode = "off"
+        self._manual_direction = "off"
+        self._manual_acceleration = 0.0
+        self._control_mode = "manual"
+        self._law = None
+        self._targets = {}
+        self._use_manual_handles()
+
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         intents: list[EquipmentIntent] = [
             EquipmentIntent(
                 source=self._key,
-                target=TARGET_STCS_ATP,
-                control=StcsAtpControl(
+                target=TOPIC_HANDLE_POSITION,
+                payload=HandlePosition(
                     cab_id=self._cab_id, mode=self._mode, direction=self._direction
                 ),
             )
@@ -256,7 +278,7 @@ class DrivingSystem(Equipment[DrivingSystemControl]):
                 EquipmentIntent(
                     source=self._key,
                     target=TARGET_TRAIN,
-                    control=DriverControl(cab_id=self._cab_id, traction=traction, brake=brake),
+                    payload=DriverControl(cab_id=self._cab_id, traction=traction, brake=brake),
                 )
             )
         return tuple(intents)

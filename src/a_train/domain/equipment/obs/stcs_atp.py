@@ -16,7 +16,8 @@ lets the rule shine through again immediately.
 
 The train-in ``c2_authorized`` bit is mirrored to the cab's switch box as a
 live level every pass (that box input is an authorization *wire*, not a knob;
-manual writes to it hold only behind a ``stcs_atp -> switch_box`` cut).
+manual writes to it hold only behind an
+``obs_stcs_atp_duo_<cab> -> switch_box_<cab>`` cut).
 
 ``analogue_out`` is a fixed-length numeric feedback array (configurable
 channel count, zero at startup); channels are written sparsely through the
@@ -33,16 +34,23 @@ from typing import ClassVar
 from ...controls import (
     CabStateControl,
     DriverControl,
-    DrivingSystemControl,
     StcsAtpControl,
-    SwitchBoxControl,
     TrainControl,
+)
+from ...facts import (
+    TOPIC_ATP_C2_AUTHORIZATION,
+    TOPIC_BOX_SELECTION,
+    TOPIC_DOOR_STATE,
+    TOPIC_HANDLE_POSITION,
+    TOPIC_TRACTION_CUT,
+    AtpC2Authorization,
+    BoxSelection,
+    DoorState,
+    HandlePosition,
+    TractionCut,
 )
 from ...snapshots import SignalState, StcsAtpSnapshot
 from ..base import (
-    TARGET_DRIVING_SYSTEM,
-    TARGET_STCS_ATP,
-    TARGET_SWITCH_BOX,
     TARGET_TRAIN,
     CabStateObserver,
     EquipmentIntent,
@@ -138,8 +146,8 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
     """Shared lifecycle and feedback behavior for STCS ATP variants."""
 
     CONTROL_TYPE = StcsAtpControl
-    EMITS = frozenset({TARGET_DRIVING_SYSTEM, TARGET_SWITCH_BOX, TARGET_TRAIN})
-    RECV_GROUPS = {TARGET_STCS_ATP: StcsAtpControl}
+    EMITS = frozenset({TARGET_TRAIN, TOPIC_TRACTION_CUT, TOPIC_ATP_C2_AUTHORIZATION})
+    SUBSCRIBES = frozenset({TOPIC_DOOR_STATE, TOPIC_HANDLE_POSITION, TOPIC_BOX_SELECTION})
     ATP_TO_TRAIN_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
     TRAIN_TO_ATP_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
 
@@ -168,14 +176,6 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
         self._validate_signal_updates(control)
         if control.block is not None or control.unblock is not None:
             self._apply_blocks(control.block, control.unblock)
-        if control.left_door_open is not None:
-            self._set_train_out_state("door_state_1", control.left_door_open)
-        if control.right_door_open is not None:
-            self._set_train_out_state("door_state_2", control.right_door_open)
-        if control.direction is not None or control.mode is not None:
-            self._apply_handle_feedback(control)
-        if control.system_switch is not None:
-            self._apply_system_switch(control.system_switch)
         if control.command is not None:
             if (
                 not isinstance(control.command, str)
@@ -289,16 +289,38 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
         self._set_train_out_state("cab_activation", state.active)
         self._set_train_out_state("key_activation", state.key_inserted)
 
-    def _apply_handle_feedback(self, control: StcsAtpControl) -> None:
-        cab_id = control.cab_id if control.cab_id is not None else self._cab_id
-        current_mode, current_direction = self._handles.get(cab_id, ("off", "off"))
-        mode = control.mode if control.mode is not None else current_mode
-        direction = control.direction if control.direction is not None else current_direction
+    def receive_fact(self, topic: str, fact: object) -> None:
+        """Map peer facts onto this panel's bits — our interpretation only.
+
+        Door/handle/box facts arrive in the producer's vocabulary; which
+        signal-table row each one drives is declared here, mirroring the
+        read-time derivation rows (§3.6). Rows absent from a variant's
+        table are ignored via the store guard.
+        """
+
+        if isinstance(fact, DoorState):
+            if fact.side == "left":
+                self._set_train_out_state("door_state_1", fact.open)
+            elif fact.side == "right":
+                self._set_train_out_state("door_state_2", fact.open)
+            else:
+                raise ValueError(f"unknown door side: {fact.side!r}")
+            return
+        if isinstance(fact, HandlePosition):
+            self._apply_handle_position(fact)
+            return
+        if isinstance(fact, BoxSelection):
+            self._apply_box_selection(fact)
+            return
+        raise ValueError(f"stcs_atp received unexpected fact on {topic!r}: {fact!r}")
+
+    def _apply_handle_position(self, fact: HandlePosition) -> None:
+        mode, direction = fact.mode, fact.direction
         if mode not in ("traction", "off", "brake"):
             raise ValueError(f"invalid driving mode feedback: {mode!r}")
         if direction not in ("forward", "off", "backward"):
             raise ValueError(f"invalid driving direction feedback: {direction!r}")
-        self._handles[cab_id] = (mode, direction)
+        self._handles[fact.cab_id] = (mode, direction)
 
         self._set_train_out_state("direction_handle_forward_1", direction == "forward")
         self._set_train_out_state("direction_handle_forward_2", direction == "forward")
@@ -306,14 +328,18 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
         self._set_train_out_state("traction_handle_traction", mode == "traction")
         self._set_train_out_state("traction_handle_brake", mode == "brake")
 
-    def _apply_system_switch(self, position: str) -> None:
-        if position not in ("c2", "auto", "cbtc"):
-            raise ValueError(f"invalid system switch position feedback: {position!r}")
-        # One-hot mirror of a fitted cab box; a layout without the rows
-        # (solo) silently ignores the asserts via the store guard.
-        self._set_train_out_state("system_switch_c2", position == "c2")
-        self._set_train_out_state("system_switch_auto", position == "auto")
-        self._set_train_out_state("system_switch_cbtc", position == "cbtc")
+    def _apply_box_selection(self, fact: BoxSelection) -> None:
+        if fact.position not in ("c2", "auto", "cbtc"):
+            raise ValueError(f"invalid system switch position feedback: {fact.position!r}")
+        # One-hot mirror of a fitted cab box, plus the box's control-state
+        # pair outputs on this panel's rows.
+        self._set_train_out_state("system_switch_c2", fact.position == "c2")
+        self._set_train_out_state("system_switch_auto", fact.position == "auto")
+        self._set_train_out_state("system_switch_cbtc", fact.position == "cbtc")
+        self._set_train_out_state("c2_control_state_1_1", fact.c2_pair)
+        self._set_train_out_state("c2_control_state_1_2", fact.c2_pair)
+        self._set_train_out_state("c2_control_state_2_1", fact.cbtc_pair)
+        self._set_train_out_state("c2_control_state_2_2", fact.cbtc_pair)
 
     def _effective_train_out_states(self) -> dict[str, bool]:
         """The train-out map as seen by every reader.
@@ -349,18 +375,13 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                 (
                     EquipmentIntent(
                         source=self._key,
-                        target=TARGET_DRIVING_SYSTEM,
-                        control=DrivingSystemControl(
-                            cab_id=self._cab_id,
-                            mode="off",
-                            direction="off",
-                            acceleration=0.0,
-                        ),
+                        target=TOPIC_TRACTION_CUT,
+                        payload=TractionCut(cab_id=self._cab_id, cut=True),
                     ),
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=TrainControl(drive_demand=0.0),
+                        payload=TrainControl(drive_demand=0.0),
                     ),
                 )
             )
@@ -369,7 +390,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=DriverControl(brake=0.7),
+                        payload=DriverControl(brake=0.7),
                     )
                 )
             if self._train_in_states.get("emergency_brake_2", False) is False:
@@ -377,7 +398,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=DriverControl(brake=0.7),
+                        payload=DriverControl(brake=0.7),
                     )
                 )
             if self._train_in_states.get("maximum_service_brake_7", False) is False:
@@ -385,7 +406,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=DriverControl(brake=0.7),
+                        payload=DriverControl(brake=0.7),
                     )
                 )
             if self._train_in_states.get("service_brake_4", False) is True:
@@ -393,7 +414,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=DriverControl(brake=0.4),
+                        payload=DriverControl(brake=0.4),
                     )
                 )
             if self._train_in_states.get("service_brake_1", False) is True:
@@ -401,7 +422,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     EquipmentIntent(
                         source=self._key,
                         target=TARGET_TRAIN,
-                        control=DriverControl(brake=0.1),
+                        payload=DriverControl(brake=0.1),
                     )
                 )
         # The box's c2_authorized input is a wire driven by this component's
@@ -412,10 +433,10 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
             intents.append(
                 EquipmentIntent(
                     source=self._key,
-                    target=TARGET_SWITCH_BOX,
-                    control=SwitchBoxControl(
+                    target=TOPIC_ATP_C2_AUTHORIZATION,
+                    payload=AtpC2Authorization(
                         cab_id=self._cab_id,
-                        c2_authorized=self._train_in_states["c2_authorized"],
+                        authorized=self._train_in_states["c2_authorized"],
                     ),
                 )
             )

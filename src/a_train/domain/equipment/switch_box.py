@@ -1,17 +1,18 @@
 """Cab system-selection switch box equipment.
 
 One three-position hardware switch (C2 / AUTO / CBTC). Every collect pass it
-asserts its position to the matching cab's STCS ATP instance through the shared
-``stcs_atp`` feedback group, mirroring the door pattern: the ATP
-``system_switch_c2`` / ``system_switch_auto`` / ``system_switch_cbtc`` bits read
-the switch as installed, mutually exclusive hardware state. A cab without a
+asserts its own outputs — the selector position and the resolved control-state
+pair levels — on the ``box_selection`` terminal, mirroring the door pattern: the
+consuming ATP panel maps them onto its
+``system_switch_c2`` / ``system_switch_auto`` / ``system_switch_cbtc`` bits,
+which read the switch as installed, mutually exclusive hardware state. A cab without a
 fitted box leaves those three rows as free operator-asserted panel signals, and
 a cut ``switch_box_<cab> -> obs_stcs_atp_duo_<cab>`` wire freezes the mirror so the
 operator can drive it again (stale-not-zeroed, architectural.md section 3.7).
 
 Its two authorization inputs follow that hardware split: ``c2_authorized`` is
-the STCS authorization output wire, re-driven by the ATP's ``stcs_atp`` instance
-every pass (manual writes hold only behind a cut
+the STCS authorization output wire, re-driven as an ``atp_c2_authorization``
+fact every pass (manual writes hold only behind a cut
 ``obs_stcs_atp_duo_<cab> -> switch_box_<cab>``), while ``cbtc_authorized`` belongs
 to the CBTC-side device (operator assert or the ``/ws/cbtc`` switch-logic
 client). In AUTO the control-state pair follows whichever is *exclusively*
@@ -20,9 +21,15 @@ true, so a level transfer completes only when the C2 side truly releases.
 
 from __future__ import annotations
 
-from ..controls import StcsAtpControl, SwitchBoxControl
+from ..controls import SwitchBoxControl
+from ..facts import (
+    TOPIC_ATP_C2_AUTHORIZATION,
+    TOPIC_BOX_SELECTION,
+    AtpC2Authorization,
+    BoxSelection,
+)
 from ..snapshots import SwitchBoxSnapshot
-from .base import TARGET_STCS_ATP, TARGET_SWITCH_BOX, Equipment, EquipmentIntent
+from .base import Equipment, EquipmentIntent
 
 
 class SwitchBox(Equipment[SwitchBoxControl]):
@@ -31,8 +38,8 @@ class SwitchBox(Equipment[SwitchBoxControl]):
     type = "switch_box"
     CONTROL_TYPE = SwitchBoxControl
     POSITIONS = ("c2", "auto", "cbtc")
-    EMITS = frozenset({TARGET_STCS_ATP})
-    RECV_GROUPS = {TARGET_SWITCH_BOX: SwitchBoxControl}
+    EMITS = frozenset({TOPIC_BOX_SELECTION})
+    SUBSCRIBES = frozenset({TOPIC_ATP_C2_AUTHORIZATION})
 
     def __init__(
         self,
@@ -82,7 +89,7 @@ class SwitchBox(Equipment[SwitchBoxControl]):
             and control.c2_authorized is None
             and control.cbtc_authorized is None
         ):
-            raise ValueError("switch box requires system_switch or authorization state")
+            raise ValueError("switch box requires a position or authorization state")
 
     def read_state(self) -> SwitchBoxSnapshot:
         return SwitchBoxSnapshot(
@@ -97,26 +104,29 @@ class SwitchBox(Equipment[SwitchBoxControl]):
         self._c2_authorized = self._initial_c2_authorized
         self._cbtc_authorized = self._initial_cbtc_authorized
 
+    def receive_fact(self, topic: str, fact: object) -> None:
+        if not isinstance(fact, AtpC2Authorization):
+            raise ValueError(f"switch box terminal {topic!r} expected AtpC2Authorization")
+        self._c2_authorized = fact.authorized
+
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
-        c2_active = self._position == "c2" or (
+        # The truth table is the box's own output; consumers map the pair
+        # levels onto their bits (§3.6).
+        c2_pair = self._position == "c2" or (
             self._position == "auto" and self._c2_authorized and not self._cbtc_authorized
         )
-        cbtc_active = self._position == "cbtc" or (
+        cbtc_pair = self._position == "cbtc" or (
             self._position == "auto" and self._cbtc_authorized and not self._c2_authorized
         )
         return (
             EquipmentIntent(
                 source=self._key,
-                target=TARGET_STCS_ATP,
-                control=StcsAtpControl(
+                target=TOPIC_BOX_SELECTION,
+                payload=BoxSelection(
                     cab_id=self._cab_id,
-                    system_switch=self._position,
-                    train_out_signals={
-                        "c2_control_state_1_1": c2_active,
-                        "c2_control_state_1_2": c2_active,
-                        "c2_control_state_2_1": cbtc_active,
-                        "c2_control_state_2_2": cbtc_active,
-                    },
+                    position=self._position,
+                    c2_pair=c2_pair,
+                    cbtc_pair=cbtc_pair,
                 ),
             ),
         )

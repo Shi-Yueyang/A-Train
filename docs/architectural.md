@@ -325,7 +325,7 @@ reproduced exactly.
 Equipment is modeled as a flat collection of uniquely keyed instances. Each
 instance has a behavior `type` and an instance `key`; train-scoped equipment
 such as `left_door` and `right_door`, and cab-scoped equipment such as `btm_1`
-and `driving_1`, use the same addressing model. Snapshots preserve this shape as an array of `{type, key,
+and `driving_system_1`, use the same addressing model. Snapshots preserve this shape as an array of `{type, key,
 state}` entries. Adapters address equipment by key and do not infer identity
 from list position or an implicit slot.
 
@@ -444,9 +444,9 @@ track facing and asserts the result to the train through a `train`-target
 intent while its mode handle is engaged, overwriting the legacy drive-demand
 lever; a released (off) intent lapses and the lever applies again. Engaged
 systems of several cabs act additively; cabs still carry no authority. Each
-driving system also asserts its raw handle positions to the matching
-`obs_stcs_atp_duo_<cab_id>` instance as a
-feedback intent, the same pattern as door state.
+driving system also asserts its effective handle positions as a
+`handle_position` fact on its own terminal, the same pattern as door state;
+panels that subscribe mirror it as they see fit (§3.6).
 The separate `control_mode` selects `manual` or an installed speed-planning
 control law — a registered name such as `stopping_envelope`; it does not
 change the meaning of the physical handle `mode`. Each law declares its
@@ -500,11 +500,13 @@ instance can assert its `c2_authorized` train-input signal back to the switch
 box through an equipment intent. Both directions are ordinary physical wires
 and therefore participate in link cuts.
 
-Equipment published to the OBS peer forms the OBS family under
-`domain/equipment/obs/`. A family member subclasses `ObsEquipment`, which
-narrows `cab_id` to `int` (OBS devices are always cab-scoped) and owns the
-shared key/cab plumbing. The registry derives `OBS_TYPES` from the class
-tree, plus `STCS_ATP_TYPES` from the declared `stcs_atp` receive group, so
+Equipment published to the OBS peer forms the OBS family, based at
+`domain/equipment/obs/`. A family member subclasses `ObsEquipment` — its own
+module may sit in `obs/` (the STCS ATP variants) or beside the base (BTM,
+TCR) — which narrows `cab_id` to `int` (OBS devices are always cab-scoped)
+and owns the shared key/cab plumbing. The registry derives `OBS_TYPES` from
+the class tree, plus `STCS_ATP_TYPES` from the declared ATP-command control
+type, so
 adapters address families by declaration — never by type-name string
 prefixes. Future OBS devices join the wire by inheriting `ObsEquipment`
 alone.
@@ -542,9 +544,9 @@ The resolver applies `train`-target `TrainControl` intents as train controls,
 rebuilds its driver-input set from the `train`-target driver intents in the
 current batch (state assertions: an absent input lapses, so a released
 protection brake or a returned-to-off driving handle stops affecting the
-next step), and routes equipment-target intents to the target's
-`apply_control()` (e.g. door and driving-system handle feedback into
-the matching `obs_stcs_atp_duo_<cab_id>` instance), skipping every delivery over
+next step), and delivers fact-terminal intents to each subscriber's
+`receive_fact()` (e.g. door, handle, and switch-box facts into
+the matching `obs_stcs_atp_duo_<cab_id>` panel), skipping every delivery over
 a cut physical wire (§3.7); it also runs after every accepted equipment
 control, after reset, and once at construction. `get_snapshot()` returns a newly constructed immutable train snapshot; it
 never exposes the aggregate or mutable equipment objects.
@@ -597,32 +599,41 @@ base, bound to its control type (`class Door(Equipment[DoorControl])`), so an
 incomplete lifecycle fails at instantiation, not at first use. `apply_control`,
 `read_state`, `reset`, `type`, `key`, and `cab_id` (train-wide units declare
 `cab_id = None`) are abstract; `step` and `emit_intents` carry neutral
-defaults. Wiring is declared as class metadata: `EMITS` lists the target
-groups the component asserts intents into, and `RECV_GROUPS` maps the groups
-it accepts to the control type each carries. Cab-state mirroring is a second
-nominal capability: components that observe cab activation inherit
-`CabStateObserver` and implement `observe_cab_state`. The aggregate validates
-declared groups against the shared target vocabulary at construction and
-expands group targets from the installed `RECV_GROUPS` declarations at
-delivery, so a mis-declared wire is a construction error, never a silently
-dropped intent.
+defaults. Wiring is declared as class metadata in the **fact-broadcast**
+direction (§3.5 doctrine: a source states what happened, a target decides
+what it means): `EMITS` lists the producer-named fact terminals whose facts
+the component asserts — each fact type is the producer's own output state,
+never a consumer's control type — and `SUBSCRIBES` lists the terminals whose
+facts it interprets via `receive_fact`. The one deliberate exception is the
+`train` target: effort requests (`DriverControl`, `TrainControl`) are
+targeted demands, because an actuator command names its actuator by physical
+necessity. Cab-state mirroring is a second nominal capability: components
+that observe cab activation inherit `CabStateObserver` and implement
+`observe_cab_state`. Fact types and terminal names live in one vocabulary,
+`domain/facts.py`; the aggregate validates declared terminals against it at
+construction, expands terminals to installed subscribers at delivery, and
+rejects a payload whose type does not match its terminal, so a mis-declared
+wire is a construction error, never a silently dropped fact. A new consumer
+of an existing fact adds a subscription and changes nothing in any producer.
 
 ```text
 Equipment component (ABC, generic over its control type)
   type, key, cab_id             # identity and cab scope (None = train-wide)
-  EMITS, RECV_GROUPS            # declared intent-group wiring
+  EMITS, SUBSCRIBES             # declared fact-terminal wiring
   apply_control(...)            # receives the component's typed control object
   step(dt, motion)              # tick hook with an immutable motion observation
-  emit_intents()                # reference-free requests for train-level effects
+  emit_intents()                # facts on own terminals + requests to the train
+  receive_fact(topic, fact)     # interpret subscribed terminals' facts
   read_state()
   reset()
 ```
 
-An intent identifies a source equipment key, a target equipment key, a
-declared group, or the reserved `train` target, and a control object accepted
-directly by the target's `apply_control()` method. A known group with no
-fitted member expands to nothing — an optional device simply is not wired
-(§3.7) — while an unknown target raises. Equipment never holds references to
+An intent identifies a source equipment key, a terminal name (or the
+reserved `train` / `all_equipments` native targets), and a payload: a state
+fact for equipment terminals, a control for train requests, `CabStateControl`
+for the cab broadcast. A known terminal with no fitted subscriber expands to
+nothing — an optional device simply is not wired (§3.7) — while an unknown
+target raises. Equipment never holds references to
 other equipment and never applies an intent itself. The aggregate coordinates
 components in a documented, stable order: apply accepted controls, call
 equipment step hooks with the same pre-integration motion state, collect and
@@ -677,7 +688,7 @@ The aggregate owns one more piece of world state: the set of **cut physical
 wires**. A wire is the concrete pair (intent source, intent recipient), where
 the source is an equipment key or a `cab_<id>` broadcast source and the
 recipient is one concrete equipment key or `train`. Grouped intent targets
-(`all_equipments`, the shared `stcs_atp` feedback group) are expanded to their
+(`all_equipments`, the fact terminals) are expanded to their
 concrete recipients at delivery time, so cutting e.g.
 `left_door -> obs_stcs_atp_duo_1` leaves the parallel `left_door ->
 obs_stcs_atp_duo_2` wire delivering.
@@ -962,7 +973,8 @@ train-simulator/
 │   │   ├── __init__.py             # Public domain types.
 │   │   ├── train.py                # Train aggregate and stable per-step update entry point.
 │   │   ├── physics.py              # Drive force, acceleration, speed, and position calculations.
-│   │   ├── equipment/              # Doors, BTM, driving systems, ATP-brake, and switch-box equipment.
+│   │   ├── facts.py                # Producer-named fact terminals and fact types (the equipment state bus vocabulary).
+│   │   ├── equipment/              # Doors, BTM, TCR, driving systems, ATP-brake, and switch-box equipment.
 │   │   │   └── obs/                # OBS family: cab-scoped devices published to the OBS peer (`ObsEquipment`).
 │   │   ├── control_laws/           # Speed-planning laws and the explicit CONTROL_LAWS registry.
 │   │   ├── motion.py               # Frozen TrainMotion observation shared by equipment and laws.

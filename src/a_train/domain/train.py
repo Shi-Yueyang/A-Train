@@ -28,7 +28,8 @@ from typing import Any
 from .controls import CabStateControl, DriverControl, TrainControl
 from .equipment import (
     EQUIPMENT_FACTORIES,
-    KNOWN_TARGET_GROUPS,
+    FACT_TOPICS,
+    KNOWN_TARGETS,
     TARGET_ALL_EQUIPMENTS,
     TARGET_TRAIN,
     CabStateObserver,
@@ -229,12 +230,12 @@ class Train:
             self._equipment[eq_cfg.key] = equipment
         cab_scoped: set[tuple[str, int]] = set()
         for key, equipment in self._equipment.items():
-            # Declared wiring (§3.6): every EMITS/RECV_GROUPS target group
-            # must exist in the bus vocabulary, so a mis-declared wire is a
-            # construction error, never a silently dropped delivery.
-            for group in equipment.EMITS | frozenset(equipment.RECV_GROUPS):
-                if group not in KNOWN_TARGET_GROUPS:
-                    raise ValueError(f"equipment {key!r} declares unknown intent group {group!r}")
+            # Declared wiring (§3.6): every EMITS terminal and SUBSCRIBES
+            # terminal must exist in the bus vocabulary, so a mis-declared
+            # wire is a construction error, never a silently dropped fact.
+            for target in equipment.EMITS | equipment.SUBSCRIBES:
+                if target not in KNOWN_TARGETS:
+                    raise ValueError(f"equipment {key!r} declares unknown intent target {target!r}")
             cab_id = equipment.cab_id
             if cab_id is None:
                 continue
@@ -437,7 +438,7 @@ class Train:
             EquipmentIntent(
                 source=f"cab_{cab_id}",
                 target=TARGET_ALL_EQUIPMENTS,
-                control=CabStateControl(
+                payload=CabStateControl(
                     cab_id=cab_id,
                     active=self._cab_active[cab_id],
                     key_inserted=self._cab_key[cab_id],
@@ -488,9 +489,14 @@ class Train:
     def _resolve_equipment_intents(self, intents: tuple[EquipmentIntent, ...]) -> None:
         """Route intents without embedding equipment-specific action logic.
 
-        Driver intents are state assertions: the aggregate rebuilds its
-        driver-input set from the current batch, so an input absent from the
-        batch (mode back to ``off``, brake released) lapses automatically.
+        Three payload kinds, three directions (§3.6): effort requests to the
+        ``train`` target are targeted demands; the native ``all_equipments``
+        cab-state broadcast reaches ``CabStateObserver`` members; every other
+        target is a producer-named fact terminal, and each subscriber
+        interprets the fact for itself. Driver inputs are state assertions:
+        the aggregate rebuilds its driver-input set from the current batch,
+        so an input absent from the batch (mode back to ``off``, brake
+        released) lapses automatically.
         """
 
         driver_inputs: list[DriverControl] = []
@@ -498,72 +504,67 @@ class Train:
             if intent.target == TARGET_TRAIN:
                 if self._link_cuts.is_cut(intent.source, TARGET_TRAIN):
                     continue
-                if isinstance(intent.control, TrainControl):
-                    self.apply_control(intent.control)
-                elif isinstance(intent.control, DriverControl):
-                    driver_inputs.append(intent.control)
+                if isinstance(intent.payload, TrainControl):
+                    self.apply_control(intent.payload)
+                elif isinstance(intent.payload, DriverControl):
+                    driver_inputs.append(intent.payload)
                 continue
             for key in self._intent_recipients(intent):
                 if self._link_cuts.is_cut(intent.source, key):
                     continue
                 equipment = self._equipment[key]
-                if isinstance(intent.control, CabStateControl) and isinstance(
+                if isinstance(intent.payload, CabStateControl) and isinstance(
                     equipment, CabStateObserver
                 ):
-                    equipment.observe_cab_state(intent.control)
+                    equipment.observe_cab_state(intent.payload)
                 else:
-                    equipment.apply_control(intent.control)
+                    equipment.receive_fact(intent.target, intent.payload)
         self._driver_inputs = tuple(driver_inputs)
 
     def _intent_recipients(self, intent: EquipmentIntent) -> tuple[str, ...]:
         """Expand an intent target to its concrete physical recipient keys.
 
-        Expansion is declared-capability driven (§3.6): a grouped target
-        reaches every installed member that declares it in ``RECV_GROUPS``
-        and accepts the intent's control type, so a cut addresses one
-        concrete source→recipient pair (§3.7). A control carrying a
-        non-null ``cab_id`` filters to that cab's members; ``cab_id``
-        ``None`` is a train-wide assertion reaching every member. A known
-        group with no installed member expands to nothing — the wire is
-        simply not fitted, and the recipient doctrine of §3.7 leaves
-        nothing to stale. A target outside the resolved vocabulary is a
-        wiring bug and raises rather than dropping the intent.
+        Expansion is declared-capability driven (§3.6): a fact terminal
+        reaches every installed member that declares it in ``SUBSCRIBES``,
+        so a cut addresses one concrete source→recipient pair (§3.7). A
+        fact carrying a non-null ``cab_id`` filters to that cab's members;
+        one without is a train-wide assertion reaching every member. A
+        known terminal with no installed subscriber expands to nothing —
+        the wire is simply not fitted, and the recipient doctrine of §3.7
+        leaves nothing to stale. A target outside the resolved vocabulary
+        or a payload of the terminal's declared fact type is a wiring bug
+        and raises rather than dropping the fact.
         """
 
-        if intent.target in self._equipment:
-            return (intent.target,)
-        if intent.target not in KNOWN_TARGET_GROUPS:
-            raise ValueError(
-                f"unknown intent target {intent.target!r} from {intent.source!r}; "
-                "not an installed key or declared group"
-            )
         if intent.target == TARGET_ALL_EQUIPMENTS:
-            if not isinstance(intent.control, CabStateControl):
+            if not isinstance(intent.payload, CabStateControl):
                 raise ValueError(
                     f"cab broadcast from {intent.source!r} carries "
-                    f"{type(intent.control).__name__}, expected CabStateControl"
+                    f"{type(intent.payload).__name__}, expected CabStateControl"
                 )
             return tuple(
                 key
                 for key, equipment in self._equipment.items()
                 if isinstance(equipment, CabStateObserver)
             )
-        cab_id = getattr(intent.control, "cab_id", None)
-        recipients: list[str] = []
-        for key, equipment in self._equipment.items():
-            control_cls = equipment.RECV_GROUPS.get(intent.target)
-            if control_cls is None:
-                # The group is known but this member is not wired to it.
-                continue
-            if not isinstance(intent.control, control_cls):
-                raise ValueError(
-                    f"intent from {intent.source!r} to group {intent.target!r} carries "
-                    f"{type(intent.control).__name__}, expected {control_cls.__name__}"
-                )
-            if cab_id is not None and equipment.cab_id != cab_id:
-                continue
-            recipients.append(key)
-        return tuple(recipients)
+        fact_cls = FACT_TOPICS.get(intent.target)
+        if fact_cls is None:
+            raise ValueError(
+                f"unknown intent target {intent.target!r} from {intent.source!r}; "
+                "not a declared fact terminal or native target"
+            )
+        if not isinstance(intent.payload, fact_cls):
+            raise ValueError(
+                f"fact on terminal {intent.target!r} from {intent.source!r} is "
+                f"{type(intent.payload).__name__}, expected {fact_cls.__name__}"
+            )
+        cab_id = getattr(intent.payload, "cab_id", None)
+        return tuple(
+            key
+            for key, equipment in self._equipment.items()
+            if intent.target in equipment.SUBSCRIBES
+            and (cab_id is None or equipment.cab_id == cab_id)
+        )
 
     def _equipment_snapshot(self) -> tuple[EquipmentSnapshot, ...]:
         """Group per-instance snapshots by type key for the train snapshot.

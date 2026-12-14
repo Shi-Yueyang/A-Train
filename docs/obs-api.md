@@ -164,15 +164,20 @@ the class tree — no type-name prefix matching.
 | `b64` | string or `null` |
 | `cnt` | integer |
 
-#### Loco signaling (`loco_sig`) state fields — planned, not yet implemented
+#### Track circuit reader (`tcr`) state fields
+
+The planned loco-signaling entry ships as the `tcr` OBS-family equipment:
+one entry per fitted cab joins the `equipments` array alongside `btm` and
+the STCS ATP entries.
 
 | State field | Type | Notes |
 | ----------- | ---- | ----- |
-| `low_freq` | string | Low-frequency code, e.g. `"LU"`. |
-| `carry_freq` | string | Carrier frequency, e.g. `"2600"`. |
+| `low_freq` | string or `null` | Low-frequency code, e.g. `"LU"`. `null` = never read since reset. Choice table in web-api.md. |
+| `carry_freq` | string or `null` | Carrier frequency, e.g. `"1701.4"`; `""` = no carrier (no-code section). `null` = never read. |
 
-Once implemented, one `loco_sig` entry per cab joins the `equipments`
-array alongside `btm` and the STCS ATP entries.
+Configured per cab with `{"type": "tcr", "cab_id": n}` (optional
+`params.initial_low_frequency` / `params.initial_carry_frequency`); driven
+through the REST equipment control endpoint (web-api.md).
 
 #### STCS ATP Duo (`obs_stcs_atp_duo`) state fields
 
