@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from ...domain.equipment import STCS_ATP_TYPES
 from ...domain.train import EquipmentControl, TrainControl
 from ...simulation.commands import EquipmentCommand, TrainControlCommand
 from .connection import AtpConnection
@@ -220,7 +221,7 @@ class AtpManager:
                 )
         if atp_signal is not None:
             stcs_key = next(
-                (e.key for e in entries if e.cab_id == cab and e.type.startswith("obs_stcs_atp")),
+                (e.key for e in entries if e.cab_id == cab and e.type in STCS_ATP_TYPES),
                 None,
             )
             if stcs_key is None:

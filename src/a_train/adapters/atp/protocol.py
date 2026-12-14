@@ -20,6 +20,8 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from ...domain.equipment import OBS_TYPES
+
 
 def decode_line(line: bytes) -> dict[str, Any]:
     """Decode one NDJSON line into a message, raising ValueError when invalid."""
@@ -42,9 +44,6 @@ def encode_message(message: Mapping[str, Any]) -> bytes:
 # -- Outbound message builders (obs-api.md §3, §5) -------------------------------
 
 
-_OBS_EQUIPMENT_TYPES = ("btm", "obs_stcs_atp")
-
-
 def _serialize_equipment_state(value: object) -> object:
     """Convert frozen equipment snapshot values to JSON-safe Python objects."""
 
@@ -61,10 +60,14 @@ def _serialize_equipment_state(value: object) -> object:
 
 
 def _is_obs_equipment(entry: Any) -> bool:
-    """OBS sees only BTM and STCS ATP equipment (obs-api.md §3)."""
+    """OBS sees exactly the OBS-family equipment (obs-api.md §3).
 
-    eq_type = getattr(entry, "type", None)
-    return isinstance(eq_type, str) and eq_type.startswith(_OBS_EQUIPMENT_TYPES)
+    Membership comes from the declared class family via ``OBS_TYPES``, not
+    a type-name prefix, so a new OBS device joins the wire by inheriting
+    ``ObsEquipment`` alone.
+    """
+
+    return getattr(entry, "type", None) in OBS_TYPES
 
 
 def _obs_equipment_entry(entry: Any) -> dict[str, Any]:

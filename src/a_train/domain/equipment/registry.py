@@ -12,11 +12,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from .base import Equipment, EquipmentContext
+from .base import TARGET_STCS_ATP, Equipment, EquipmentContext
 from .btm import Btm
 from .door import Door
 from .driving_system import DrivingSystem
-from .stcs_atp import StcsAtpDuo, StcsAtpSolo
+from .obs import ObsEquipment, StcsAtpDuo, StcsAtpSolo
 from .switch_box import SwitchBox
 
 EQUIPMENT_FACTORIES: dict[str, Callable[..., Equipment[Any]]] = {}
@@ -115,3 +115,13 @@ EQUIPMENT_FACTORIES.update(
 EQUIPMENT_CLASSES: dict[str, type[Equipment[Any]]] = {
     cls.type: cls for cls in (Door, Btm, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
 }
+
+# Family type names derived from the declared class tree, so adapters
+# address families by declaration instead of type-name string prefixes.
+OBS_TYPES: frozenset[str] = frozenset(
+    cls.type for cls in EQUIPMENT_CLASSES.values() if issubclass(cls, ObsEquipment)
+)
+# Types that receive the ATP signal through the stcs_atp feedback group.
+STCS_ATP_TYPES: frozenset[str] = frozenset(
+    cls.type for cls in EQUIPMENT_CLASSES.values() if TARGET_STCS_ATP in cls.RECV_GROUPS
+)

@@ -6,29 +6,21 @@ import base64
 
 from ..controls import BtmControl
 from ..snapshots import BtmSnapshot
-from .base import Equipment
+from .obs.base import ObsEquipment
 
 
-class Btm(Equipment[BtmControl]):
+class Btm(ObsEquipment[BtmControl]):
     """BTM with opaque payload storage for one cab; stores deliveries only,
-    asserts nothing onto the intent bus."""
+    asserts nothing onto the intent bus. An OBS device: its latest payload
+    ships on the OBS wire beside the ATP feedback (obs-api.md §3.1)."""
 
     type = "btm"
     CONTROL_TYPE = BtmControl
 
     def __init__(self, key: str, cab_id: int) -> None:
-        self._key = key
-        self._cab_id = cab_id
+        super().__init__(key, cab_id=cab_id)
         self._payload: bytes | None = None
         self._received_count = 0
-
-    @property
-    def cab_id(self) -> int:
-        return self._cab_id
-
-    @property
-    def key(self) -> str:
-        return self._key
 
     def apply_control(self, control: BtmControl, *, received_at: float | None = None) -> None:
         if not isinstance(control, BtmControl):

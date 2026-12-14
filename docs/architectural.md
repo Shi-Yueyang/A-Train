@@ -500,6 +500,15 @@ instance can assert its `c2_authorized` train-input signal back to the switch
 box through an equipment intent. Both directions are ordinary physical wires
 and therefore participate in link cuts.
 
+Equipment published to the OBS peer forms the OBS family under
+`domain/equipment/obs/`. A family member subclasses `ObsEquipment`, which
+narrows `cab_id` to `int` (OBS devices are always cab-scoped) and owns the
+shared key/cab plumbing. The registry derives `OBS_TYPES` from the class
+tree, plus `STCS_ATP_TYPES` from the declared `stcs_atp` receive group, so
+adapters address families by declaration — never by type-name string
+prefixes. Future OBS devices join the wire by inheriting `ObsEquipment`
+alone.
+
 ## 3.6 Implementation Guide
 
 Implement the train model in `domain/train.py` as the aggregate that owns one
@@ -954,6 +963,7 @@ train-simulator/
 │   │   ├── train.py                # Train aggregate and stable per-step update entry point.
 │   │   ├── physics.py              # Drive force, acceleration, speed, and position calculations.
 │   │   ├── equipment/              # Doors, BTM, driving systems, ATP-brake, and switch-box equipment.
+│   │   │   └── obs/                # OBS family: cab-scoped devices published to the OBS peer (`ObsEquipment`).
 │   │   ├── control_laws/           # Speed-planning laws and the explicit CONTROL_LAWS registry.
 │   │   ├── motion.py               # Frozen TrainMotion observation shared by equipment and laws.
 │   │   └── signals.py              # Linear-track signal state and signal-aspect rules.

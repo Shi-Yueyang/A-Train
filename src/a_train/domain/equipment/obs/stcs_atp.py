@@ -30,7 +30,7 @@ import math
 from dataclasses import dataclass
 from typing import ClassVar
 
-from ..controls import (
+from ...controls import (
     CabStateControl,
     DriverControl,
     DrivingSystemControl,
@@ -38,16 +38,16 @@ from ..controls import (
     SwitchBoxControl,
     TrainControl,
 )
-from ..snapshots import SignalState, StcsAtpSnapshot
-from .base import (
+from ...snapshots import SignalState, StcsAtpSnapshot
+from ..base import (
     TARGET_DRIVING_SYSTEM,
     TARGET_STCS_ATP,
     TARGET_SWITCH_BOX,
     TARGET_TRAIN,
     CabStateObserver,
-    Equipment,
     EquipmentIntent,
 )
+from .base import ObsEquipment
 
 
 @dataclass(frozen=True)
@@ -134,7 +134,7 @@ _HANDLE_TRACTION = SignalDefinition("traction_handle_traction")
 _HANDLE_BRAKE = SignalDefinition("traction_handle_brake")
 
 
-class StcsAtpBase(Equipment[StcsAtpControl], CabStateObserver):
+class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
     """Shared lifecycle and feedback behavior for STCS ATP variants."""
 
     CONTROL_TYPE = StcsAtpControl
@@ -148,8 +148,7 @@ class StcsAtpBase(Equipment[StcsAtpControl], CabStateObserver):
             raise ValueError("stcs_atp analogue_channels must be an integer")
         if analogue_channels < 0:
             raise ValueError("stcs_atp analogue_channels must not be negative")
-        self._key = key
-        self._cab_id = cab_id
+        super().__init__(key, cab_id=cab_id)
         self._analogue_channels = analogue_channels
         self._analogue_out: tuple[float, ...] = (0.0,) * analogue_channels
         self._last_command: str | None = None
@@ -162,14 +161,6 @@ class StcsAtpBase(Equipment[StcsAtpControl], CabStateObserver):
         self._train_in_states = {
             signal.name: signal.default for signal in self.ATP_TO_TRAIN_SIGNALS
         }
-
-    @property
-    def key(self) -> str:
-        return self._key
-
-    @property
-    def cab_id(self) -> int:
-        return self._cab_id
 
     def apply_control(self, control: StcsAtpControl, *, received_at: float | None = None) -> None:
         if not isinstance(control, StcsAtpControl):

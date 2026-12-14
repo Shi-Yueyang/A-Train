@@ -152,7 +152,10 @@ control). All peers receive the same whole-train content.
 | `state` | object |
 
 Field names in the following equipment tables are relative to that entry's
-`state` object.
+`state` object. The entries published here are exactly the declared OBS
+family (architectural.md §3.5): a device joins the wire by subclassing
+`ObsEquipment` in `domain/equipment/obs/`, and `OBS_TYPES` is derived from
+the class tree — no type-name prefix matching.
 
 #### BTM (`btm`) state fields
 
