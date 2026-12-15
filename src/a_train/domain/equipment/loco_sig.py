@@ -1,4 +1,4 @@
-"""TCR (track circuit reader) equipment.
+"""Loco-signaling (loco_sig) equipment.
 
 One cab's balise-group-style reader of the track circuit's coding: a
 low-frequency code name and a carrier frequency name, both plain strings
@@ -6,21 +6,22 @@ from closed choice tables (the empty carrier name means no-code, no
 carrier). Like the BTM it stores what the track presents and asserts
 nothing onto the intent bus — consumers (OBS peers today, panels later)
 read its published state. It is an OBS-family device: its
-``(low_freq, carry_freq)`` pair ships on the OBS wire (obs-api.md §3.1).
+``(low_freq, carry_freq)`` pair ships on the OBS wire as the ``loco_sig``
+entry (obs-api.md §3.1).
 """
 
 from __future__ import annotations
 
-from ..controls import TcrControl
-from ..snapshots import TcrSnapshot
+from ..controls import LocoSigControl
+from ..snapshots import LocoSigSnapshot
 from .obs.base import ObsEquipment
 
 
-class Tcr(ObsEquipment[TcrControl]):
-    """A cab TCR holding the last read low/carrier frequency coding."""
+class LocoSig(ObsEquipment[LocoSigControl]):
+    """A cab loco-signaling reader holding the last read low/carrier frequency coding."""
 
-    type = "tcr"
-    CONTROL_TYPE = TcrControl
+    type = "loco_sig"
+    CONTROL_TYPE = LocoSigControl
 
     LOW_FREQUENCIES = (
         "L2",
@@ -81,14 +82,14 @@ class Tcr(ObsEquipment[TcrControl]):
             return None
         choices = cls.LOW_FREQUENCIES if field == "low_frequency" else cls.CARRIER_FREQUENCIES
         if value not in choices:
-            raise ValueError(f"tcr {field} must be one of {choices}, got {value!r}")
+            raise ValueError(f"loco_sig {field} must be one of {choices}, got {value!r}")
         return value
 
-    def apply_control(self, control: TcrControl, *, received_at: float | None = None) -> None:
-        if not isinstance(control, TcrControl):
-            raise ValueError("tcr control is invalid")
+    def apply_control(self, control: LocoSigControl, *, received_at: float | None = None) -> None:
+        if not isinstance(control, LocoSigControl):
+            raise ValueError("loco_sig control is invalid")
         if control.low_frequency is None and control.carry_frequency is None:
-            raise ValueError("tcr requires low_frequency or carry_frequency")
+            raise ValueError("loco_sig requires low_frequency or carry_frequency")
         # Validate both before mutating either: an invalid control leaves the
         # reader's state unchanged (all-or-nothing, like every control).
         low = self._validated("low_frequency", control.low_frequency)
@@ -98,11 +99,13 @@ class Tcr(ObsEquipment[TcrControl]):
         if carry is not None:
             self._carry_frequency = carry
 
-    def read_state(self) -> TcrSnapshot:
-        return TcrSnapshot(
+    def read_state(self) -> LocoSigSnapshot:
+        return LocoSigSnapshot(
             cab_id=self._cab_id,
             low_frequency=self._low_frequency,
             carry_frequency=self._carry_frequency,
+            low_frequencies=self.LOW_FREQUENCIES,
+            carry_frequencies=self.CARRIER_FREQUENCIES,
         )
 
     def reset(self) -> None:

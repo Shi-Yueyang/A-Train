@@ -28,8 +28,8 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="TRAIN_JSON",
         help=(
             "JSON file defining the train (train_id, cabs, physics, equipment), "
-            "the optional 'obs_host' OBS listener(s), and the server options "
-            "'web_host', 'reload', and 'log_level'."
+            "the optional 'obs_host' OBS listener(s), the 'auto_run' startup "
+            "flag, and the server options 'web_host', 'reload', and 'log_level'."
         ),
     )
     return parser
@@ -51,7 +51,7 @@ def _run_server(train_config: str) -> int:
     )
 
     try:
-        configured_train, obs_endpoints, server = load_config_file(train_config)
+        configured_train, obs_endpoints, server, auto_run = load_config_file(train_config)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -62,7 +62,7 @@ def _run_server(train_config: str) -> int:
         level=getattr(logging, server["log_level"]), format="%(levelname)s:\t%(message)s"
     )
 
-    os.environ[TRAIN_CONFIG_ENV] = encode_config(configured_train, obs_endpoints)
+    os.environ[TRAIN_CONFIG_ENV] = encode_config(configured_train, obs_endpoints, auto_run)
 
     if getattr(sys, "frozen", False):
         # Frozen executables cannot resolve the ``module:attr`` factory string;

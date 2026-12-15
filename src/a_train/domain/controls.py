@@ -20,12 +20,13 @@ class BtmControl:
 
 
 @dataclass(frozen=True)
-class TcrControl:
-    """A track-circuit reader's coding state update.
+class LocoSigControl:
+    """A loco-signaling reader's coding state update.
 
     Both fields are optional; at least one must be set. ``low_frequency`` is
-    one of the TCR low-frequency code names, ``carry_frequency`` one of the
-    carrier names — the empty string means no carrier (no-code section).
+    one of the loco-signaling low-frequency code names, ``carry_frequency``
+    one of the carrier names — the empty string means no carrier (no-code
+    section).
     """
 
     low_frequency: str | None = None
@@ -123,6 +124,11 @@ class TrainControl:
 
 
 EquipmentControl = (
-    DoorControl | BtmControl | TcrControl | StcsAtpControl | DrivingSystemControl | SwitchBoxControl
+    DoorControl
+    | BtmControl
+    | LocoSigControl
+    | StcsAtpControl
+    | DrivingSystemControl
+    | SwitchBoxControl
 )
 Control = EquipmentControl | CabStateControl | TrainControl | DriverControl

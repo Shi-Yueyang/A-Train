@@ -1,0 +1,43 @@
+{
+  "train_id": "PUSU",
+  "cabs": [
+    {
+      "cab_id": 1,
+      "facing": "forward",
+      "active": true,
+      "key_inserted": true
+    }
+  ],
+  "physics": {
+    "initial_position": 0.0,
+    "initial_speed": 0.0,
+    "max_traction_accel": 1.5,
+    "max_decel": 2.0
+  },
+  "equipment": [
+    {
+      "type": "btm",
+      "cab_id": 1
+    },
+    {
+      "type": "loco_sig",
+      "cab_id": 1,
+      "params": {
+        "initial_low_frequency": "LU",
+        "initial_carry_frequency": "2601.4"
+      }
+    },
+    {
+      "type": "driving_system",
+      "cab_id": 1,
+      "params": {
+        "initial_mode": "off",
+        "initial_direction": "off",
+        "initial_acceleration": 0.0
+      }
+    }
+  ],
+  "obs_host": "127.0.0.1:8102",
+  "auto_run": true,
+  "web_host": "127.0.0.1:8101"
+}

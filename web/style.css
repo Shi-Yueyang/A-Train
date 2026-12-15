@@ -538,3 +538,139 @@ button {
 #cut-list .cut-row button {
   margin-left: auto;
 }
+
+/* -- Views: tab bar --------------------------------------------------------- */
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  font: inherit;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 0.4rem 0.4rem 0 0;
+  background: none;
+  color: #888;
+}
+
+.tab:hover {
+  color: inherit;
+}
+
+.tab[aria-selected="true"] {
+  color: inherit;
+  font-weight: 600;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--border) 12%, transparent);
+  margin-bottom: -1px;
+}
+
+.tab:focus-visible {
+  outline: 2px solid #fb8c00;
+  outline-offset: -2px;
+}
+
+.tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* Author display rules beat the UA [hidden] rule — restore it explicitly. */
+.tabpanel[hidden] {
+  display: none;
+}
+
+/* -- OBS session live info -------------------------------------------------- */
+
+.obs-state-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.obs-state-row .stcs-raw {
+  margin: 0;
+}
+
+.obs-peers {
+  margin-left: auto;
+  color: #888;
+  font-size: 0.82rem;
+}
+
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.session-card.is-collapsed > :not(h3) {
+  display: none;
+}
+
+.session-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem 0.75rem;
+  margin: 0.2rem 0 0.4rem;
+}
+
+.session-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.session-stats span {
+  color: #888;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.session-stats b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.session-card .btm-mode-label {
+  margin: 0.35rem 0 0.15rem;
+}
+
+pre.obs-json {
+  max-height: 14rem;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: 0.25rem;
+  padding: 0.4rem 0.5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 42rem) {
+  .tabs {
+    flex-wrap: wrap;
+  }
+
+  .session-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

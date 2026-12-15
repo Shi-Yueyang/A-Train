@@ -149,6 +149,7 @@ class AtpManager:
                 if not line:
                     logger.info("%s: closed by peer", client.ident)
                     break
+                client.note_inbound(line)
                 try:
                     message = decode_line(line)
                 except ValueError as exc:

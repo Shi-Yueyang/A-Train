@@ -4,10 +4,12 @@ The whole startup configuration — including every former CLI option — lives
 in the single positional JSON file (``a-train train.json``) with a flat
 shape: ``train_id``, ``cabs``, ``physics``, and ``equipment`` at the top
 level, an optional ``obs_host`` string in ``host:port`` form (comma-separated
-for several listeners), and the server options ``web_host``, ``reload``, and
-``log_level``. The parsed train and listeners are handed to the server
-through the ``A_TRAIN_CONFIG`` environment variable so the uvicorn factory
-and reload subprocesses receive the same values.
+for several listeners), an optional ``auto_run`` boolean that starts the
+core RUNNING in REALTIME instead of STOPPED, and the server options
+``web_host``, ``reload``, and ``log_level``. The parsed train, listeners, and
+``auto_run`` are handed to the server through the ``A_TRAIN_CONFIG``
+environment variable so the uvicorn factory and reload subprocesses receive
+the same values.
 
 Listener dictionaries are plain transport-neutral data: ``host``
 (non-empty str) and ``port`` (1-65535). OBS connections carry no cab binding;
@@ -146,6 +148,7 @@ def train_config_from_data(data: Mapping[str, Any]):
         "web_host",
         "reload",
         "log_level",
+        "auto_run",
     }
     if unknown:
         hint = (
@@ -254,24 +257,29 @@ def train_config_from_data(data: Mapping[str, Any]):
 
 def startup_config_from_data(
     data: Mapping[str, Any],
-) -> tuple[Any | None, list[dict[str, Any]]]:
+) -> tuple[Any | None, list[dict[str, Any]], dict[str, Any], bool]:
     """Parse the flat startup file shape: train fields, ``obs_host``, server options.
 
     A root without ``train_id`` yields ``train`` of ``None`` so the
-    environment handoff can configure listeners alone.
+    environment handoff can configure listeners alone. ``auto_run`` (default
+    ``False``) starts the simulation core RUNNING/REALTIME instead of STOPPED,
+    and re-enters RUNNING on every simulation reset.
     """
 
     root = _require_mapping(data, "startup config")
+    auto_run = root.get("auto_run", False)
+    if not isinstance(auto_run, bool):
+        raise ConfigError(f"startup config.auto_run: must be a boolean, got {auto_run!r}")
     train = None if "train_id" not in root else train_config_from_data(root)
     endpoints = endpoints_from_data(root.get("obs_host"), where="startup config.obs_host")
     server = server_options_from_data(root)
-    return train, endpoints, server
+    return train, endpoints, server, auto_run
 
 
 def load_config_file(path: str | Path):
     """Load and validate one startup configuration JSON file.
 
-    Returns ``(train_config, obs_endpoints, server_options)``.
+    Returns ``(train_config, obs_endpoints, server_options, auto_run)``.
     """
 
     try:
@@ -283,14 +291,14 @@ def load_config_file(path: str | Path):
     except json.JSONDecodeError as exc:
         raise ConfigError(f"train config file {path} is not valid JSON: {exc}") from None
     try:
-        train, endpoints, server = startup_config_from_data(data)
+        train, endpoints, server, auto_run = startup_config_from_data(data)
     except (KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, ConfigError):
             raise
         raise ConfigError(f"train config file {path}: {exc}") from None
     if train is None:
         raise ConfigError(f"train config file {path}: 'train_id' is required")
-    return train, endpoints, server
+    return train, endpoints, server, auto_run
 
 
 def train_config_to_data(config) -> dict[str, Any]:
@@ -331,6 +339,7 @@ def train_config_to_data(config) -> dict[str, Any]:
 def config_to_data(
     train_config,
     atp_endpoints: Sequence[Mapping[str, Any]] = (),
+    auto_run: bool = False,
 ) -> dict[str, Any]:
     """Serialize parsed startup configuration into the file/env JSON shape."""
 
@@ -339,24 +348,28 @@ def config_to_data(
         data.update(train_config_to_data(train_config))
     if atp_endpoints:
         data["obs_host"] = ",".join(f"{entry['host']}:{entry['port']}" for entry in atp_endpoints)
+    if auto_run:
+        data["auto_run"] = True
     return data
 
 
 def encode_config(
     train_config,
     atp_endpoints: Sequence[Mapping[str, Any]] = (),
+    auto_run: bool = False,
 ) -> str:
     """Serialize validated startup configuration for the environment handoff."""
 
-    return json.dumps(config_to_data(train_config, atp_endpoints))
+    return json.dumps(config_to_data(train_config, atp_endpoints, auto_run))
 
 
 def decode_config(value: str):
     """Decode the ``A_TRAIN_CONFIG`` environment value.
 
-    Returns ``(train_config | None, atp_endpoints)``; either part may be
-    absent so explicit constructor arguments can override just one of them.
-    Server options are CLI-file concerns and are not carried in the handoff.
+    Returns ``(train_config | None, atp_endpoints, auto_run)``; either of the
+    first two may be absent so explicit constructor arguments can override
+    just one of them. Server options are CLI-file concerns and are not
+    carried in the handoff.
     """
 
     if not value or not value.strip():
@@ -365,5 +378,5 @@ def decode_config(value: str):
         data = json.loads(value)
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{TRAIN_CONFIG_ENV} is not valid JSON: {exc}") from None
-    train, endpoints, _server = startup_config_from_data(data)
-    return train, endpoints
+    train, endpoints, _server, auto_run = startup_config_from_data(data)
+    return train, endpoints, auto_run

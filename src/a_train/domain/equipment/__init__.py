@@ -13,6 +13,7 @@ from .base import (
 from .btm import Btm
 from .door import Door
 from .driving_system import DrivingSystem
+from .loco_sig import LocoSig
 from .obs import ObsEquipment, SignalDefinition, StcsAtpBase, StcsAtpDuo, StcsAtpSolo
 from .registry import (
     EQUIPMENT_CLASSES,
@@ -21,7 +22,6 @@ from .registry import (
     STCS_ATP_TYPES,
 )
 from .switch_box import SwitchBox
-from .tcr import Tcr
 
 __all__ = [
     "Btm",
@@ -44,6 +44,6 @@ __all__ = [
     "StcsAtpDuo",
     "StcsAtpSolo",
     "SignalDefinition",
+    "LocoSig",
     "SwitchBox",
-    "Tcr",
 ]

@@ -17,9 +17,9 @@ from .base import Equipment, EquipmentContext
 from .btm import Btm
 from .door import Door
 from .driving_system import DrivingSystem
+from .loco_sig import LocoSig
 from .obs import ObsEquipment, StcsAtpDuo, StcsAtpSolo
 from .switch_box import SwitchBox
-from .tcr import Tcr
 
 EQUIPMENT_FACTORIES: dict[str, Callable[..., Equipment[Any]]] = {}
 
@@ -40,15 +40,15 @@ def _create_btm(key: str, _ctx: EquipmentContext, *, cab_id: int) -> Btm:
     return Btm(key, cab_id)
 
 
-def _create_tcr(
+def _create_loco_sig(
     key: str,
     _ctx: EquipmentContext,
     *,
     cab_id: int,
     initial_low_frequency: str | None = None,
     initial_carry_frequency: str | None = None,
-) -> Tcr:
-    return Tcr(
+) -> LocoSig:
+    return LocoSig(
         key,
         cab_id=cab_id,
         initial_low_frequency=initial_low_frequency,
@@ -120,7 +120,7 @@ EQUIPMENT_FACTORIES.update(
     {
         "door": _create_door,
         "btm": _create_btm,
-        "tcr": _create_tcr,
+        "loco_sig": _create_loco_sig,
         "obs_stcs_atp_duo": _create_stcs_atp_duo,
         "obs_stcs_atp_solo": _create_stcs_atp_solo,
         "driving_system": _create_driving_system,
@@ -132,7 +132,7 @@ EQUIPMENT_FACTORIES.update(
 # so the API adapter can read an equipment type's control metadata (coercion
 # hints) from snapshot entries without per-type code.
 EQUIPMENT_CLASSES: dict[str, type[Equipment[Any]]] = {
-    cls.type: cls for cls in (Door, Btm, Tcr, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
+    cls.type: cls for cls in (Door, Btm, LocoSig, StcsAtpDuo, StcsAtpSolo, DrivingSystem, SwitchBox)
 }
 
 # Family type names derived from the declared class tree, so adapters

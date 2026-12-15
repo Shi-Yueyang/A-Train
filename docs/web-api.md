@@ -113,10 +113,13 @@ Runs the core. Idempotent while already running. Body: none.
 
 ### GET /api/atp/status
 
-Read-only view of each configured A-Train ATP listener (obs-api.md §6.2).
-`connections` is empty when no ATP listeners are configured. Channels carry
-no cab binding, so entries name the local listener address and current number
-of connected ATP clients.
+Read-only view of each configured A-Train ATP listener and each live OBS
+peer session (obs-api.md §6.2). `connections` is empty when no ATP listeners
+are configured. Channels carry no cab binding, so entries name the local
+listener address and current number of connected ATP clients. `sessions`
+lists adapter-local telemetry for every currently open peer connection
+(empty after shutdown or when no peer is connected); it never appears in
+simulation snapshots.
 
 **Response 200**:
 
@@ -130,9 +133,26 @@ of connected ATP clients.
       "ready": true,
       "active_peers": 1
     }
+  ],
+  "sessions": [
+    {
+      "peer": "127.0.0.1:54321",
+      "host": "127.0.0.1",
+      "port": 54321,
+      "state": "READY",
+      "connected_at": 1765800000.5,
+      "received_count": 3,
+      "sent_count": 148,
+      "last_inbound": "{\"type\":\"cmd\",\"cab\":1,\"v_mps\":20}",
+      "last_inbound_at": 1765800002.1,
+      "last_outbound": "{\"type\":\"train_state\",\"v_mps\":20.1,...}",
+      "last_outbound_at": 1765800002.3
+    }
   ]
 }
 ```
+
+`connections[]` fields:
 
 | Field   | Type   | Notes                                                                     |
 | ------- | ------ | ------------------------------------------------------------------------- |
@@ -141,6 +161,21 @@ of connected ATP clients.
 | `state`        | string | `READY` while the listener is active; otherwise `STOPPED`. |
 | `ready`        | bool   | True while A-Train is accepting TCP connections. |
 | `active_peers` | int    | Number of currently connected ATP clients. |
+
+`sessions[]` fields:
+
+| Field | Type | Notes |
+| ----- | ---- | ----- |
+| `peer` | string | Remote address as `host:port`. |
+| `host`, `port` | string, int | Remote (OBS client) address. |
+| `state` | string | `READY` while the socket is open; otherwise `CLOSED`. |
+| `connected_at` | number | POSIX seconds at acceptance. |
+| `received_count` | int | NDJSON lines read from the peer (including malformed ones). |
+| `sent_count` | int | NDJSON messages written to the peer. |
+| `last_inbound` / `last_outbound` | string or null | Raw last wire text in that direction, truncated to 4096 chars; null until the first message. |
+| `last_inbound_at` / `last_outbound_at` | number or null | POSIX seconds of that message. |
+
+Message rates are not published: poll this endpoint and diff the counters.
 
 ### POST /api/simulation/pause
 
@@ -152,7 +187,8 @@ Pauses the core. Idempotent while paused or stopped. Body: none.
 
 Restores the configured initial world state, sets `simulation_time` to `0.0`,
 clears all control, equipment, and link-cut state, and leaves the core
-`STOPPED`.
+`STOPPED` — or re-enters `RUNNING` when the startup config sets
+`"auto_run": true`.
 Body: none.
 
 **Response 200**: `StatusResponse`.
@@ -272,7 +308,7 @@ types, and required-ness):
 | ---- | --------------- |
 | `door` | `command`: `"open"` / `"close"` (required). |
 | `btm` | `data`: base64 opaque payload (obs-api.md §3.2); invalid base64 → 400. `telegram`: complete JSON CTCS balise telegram encoded exactly as supplied (btm-telegram.md); mutually exclusive with `data`. `cab_id`: optional consistency check. |
-| `tcr` | `low_frequency` / `carry_frequency`: closed string choice tables (obs-api.md §3.1); at least one required per request. |
+| `loco_sig` | `low_frequency` / `carry_frequency`: closed string choice tables (obs-api.md §3.1); at least one required per request. |
 | `obs_stcs_atp_duo` | `command` (raw ATP→train bit string), `train_out_signal`, `train_in_signals`, `train_out_signals`, `block`, `unblock`, `analogue_out`; semantics below. |
 | `driving_system` | `mode`, `direction`, `acceleration`, `control_mode`, and the law targets `target_speed`, `target_position`, `max_speed`, `speed_gain`; semantics below. |
 | `switch_box` | `position`: `"c2"` / `"auto"` / `"cbtc"`; `c2_authorized` / `cbtc_authorized` booleans. |
@@ -300,7 +336,7 @@ same payload encoded as base64. Other equipment requests return the normal
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `left_door`, `right_door` | `command` `"open"` / `"close"` sets the selected door state. |
 | `btm_1`, `btm_2` | Delivers opaque `data` to that BTM instance. |
-| `tcr_<cab>` | Sets the cab's track-circuit reader coding. `low_frequency` must be one of `L2`, `L`, `LU`, `LU2`, `U`, `U2S`, `U2`, `U3`, `UUS`, `UU`, `HB`, `HU`, `H`, `L4`, `L5`, `No-code-H`, `No-code-B`; `carry_frequency` one of `""` (no carrier), `550`, `750`, `650`, `850`, `1701.4`, `1698.7`, `2301.4`, `2298.7`, `2001.4`, `1998.7`, `2601.4`, `2598.7`, `25A`, `25B`, `50A`, `50B`. Omitted fields keep their value; both omitted → 400. `null` (never read) until first set or configured `initial_low_frequency` / `initial_carry_frequency` params. |
+| `loco_sig_<cab>` | Sets the cab's loco-signaling (track-circuit) reader coding. `low_frequency` must be one of `L2`, `L`, `LU`, `LU2`, `U`, `U2S`, `U2`, `U3`, `UUS`, `UU`, `HB`, `HU`, `H`, `L4`, `L5`, `No-code-H`, `No-code-B`; `carry_frequency` one of `""` (no carrier), `550`, `750`, `650`, `850`, `1701.4`, `1698.7`, `2301.4`, `2298.7`, `2001.4`, `1998.7`, `2601.4`, `2598.7`, `25A`, `25B`, `50A`, `50B`. Omitted fields keep their value; both omitted → 400. `null` (never read) until first set or configured `initial_low_frequency` / `initial_carry_frequency` params. The snapshot publishes both choice tables as `low_frequencies` / `carry_frequencies`, so clients build the selectors from published state instead of a hard-coded copy. |
 | `obs_stcs_atp_duo_1`, `obs_stcs_atp_duo_2` | `command` is recorded as `last_command` on the addressed cab's STCS Duo instance, together with the wall-clock time of arrival as `last_command_time`. `train_in_signals` and `train_out_signals` apply sparse, named updates without changing omitted bits; train-in updates do not update `last_command`. An update to a derived train-out signal is accepted only while blocked. Bulk `train_out_signal` asserts train→ATP bits; derived feedbacks (brake feedbacks and sleep) and real-state mirrors (cab/key activation, door, driving-handle, switch-box position, and the four `c2_control_state_*` bits on a cab with a fitted switch box) are re-established and reject the override, while operator-owned signals (buttons, panel states, and those four bits on a cab without a switch box) take manual assertions as given. `block` freezes the simulator's derivation of named *derived* signals (snapshot rows with `blockable: true`): while blocked such a bit keeps its last value, manual updates stick, and ATP-side reactions to input bits are unaffected. `unblock` resumes derivation; the bit self-heals on the same application. Unknown signal names and non-blockable names in `block`/`unblock` are rejected 400, all-or-nothing. |
 | `driving_system_1`, `driving_system_2` | In `manual` control mode, sets any subset of the three driver-room handles (no interlocks; each position is independently settable). A legacy request containing `mode`, `direction`, or `acceleration` without `control_mode` selects manual mode. While a cab's handle `mode` is `"traction"` or `"brake"`, that driving system **overwrites** the legacy `drive_demand` lever for every step. Any other `control_mode` arms a registered speed-planning control law — `hold_speed` tracks a signed `target_speed` setpoint, and `stopping_envelope` drives to the absolute `target_position` ahead of the cab's facing, slowing under a stopping-speed envelope, with `max_speed` as a cap, `speed_gain` as its configurable proportional speed-tracking gain (default `4.0` 1/s), and a 0.05 m arrival tolerance. A target behind the facing is accepted but not pursued: the law demands zero speed, braking to a stop and holding neutral, and never reverses, including after overshooting. A law is armed with its required targets; omitted optional parameters use the law's declared defaults. A follow-up request carrying only that law's targets (no `control_mode`) updates them in place, and targets belonging to no armed law are rejected 400. Automatic control updates effective handles before each physics step; while moving, the direction handle follows the train's travel direction relative to the cab, including during braking and speed holding. At standstill, it is off unless traction is being applied to start in a direction. `manual_*` snapshot fields retain the operator's stored handles. The snapshot publishes `law` (the currently armed control law, `null` in manual mode) and `control_options` — manual plus every registered law as `{value, label, targets}` — so clients build the control list and its fields from published state instead of a hard-coded copy. |
 | `switch_box_<cab>` | `position` sets the cab's system-selection box to `"c2"`, `"auto"`, or `"cbtc"` (reset returns it to `"c2"`); the selected physical position is mirrored one-hot to STCS ATP, including `system_switch_auto` while set to `"auto"`. The four `c2_control_state_*` bits assert the C2 pair in C2 position, the CBTC pair in CBTC position, and in AUTO assert a pair only when its authorization is exclusively true; equal authorization values in AUTO set all four low. `c2_authorized` and `cbtc_authorized` are independent authorization states and do not alter the selector position. `cbtc_authorized` can be set through this equipment endpoint or the CBTC switch-logic WebSocket (`/ws/cbtc`). The matching STCS ATP instance feeds `c2_authorized` back to the box when its ATP input signal is true. On a cab with no fitted box the switch bits remain plain operator-asserted panel bits. |

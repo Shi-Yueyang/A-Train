@@ -37,6 +37,7 @@ from .schemas import (
     EquipmentControlResponse,
     LinkCutInput,
     LinkCutsReplaceRequest,
+    ObsSessionResponse,
     StatusResponse,
     StepRequest,
     TimeModeRequest,
@@ -95,7 +96,8 @@ async def get_status(core: SimulationCore = Depends(get_core)) -> StatusResponse
 
 @router.get("/atp/status", response_model=AtpStatusResponse)
 async def get_atp_status(request: Request) -> AtpStatusResponse:
-    """Report each configured ATP listener and its active peer count."""
+    """Report each configured ATP listener, its active peer count, and
+    live telemetry for every open OBS session."""
 
     manager = request.app.state.atp_manager
     state = "READY" if manager.listening else "STOPPED"
@@ -109,7 +111,23 @@ async def get_atp_status(request: Request) -> AtpStatusResponse:
                 active_peers=manager.active_peer_count(endpoint),
             )
             for endpoint in manager.endpoints
-        ]
+        ],
+        sessions=[
+            ObsSessionResponse(
+                peer=f"{client.host}:{client.port}",
+                host=client.host,
+                port=client.port,
+                state="READY" if client.ready else "CLOSED",
+                connected_at=client.connected_at,
+                received_count=client.received_count,
+                sent_count=client.sent_count,
+                last_inbound=client.last_inbound,
+                last_inbound_at=client.last_inbound_at,
+                last_outbound=client.last_outbound,
+                last_outbound_at=client.last_outbound_at,
+            )
+            for client in manager.clients
+        ],
     )
 
 

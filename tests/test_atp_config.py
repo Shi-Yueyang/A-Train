@@ -69,6 +69,30 @@ def test_startup_file_carries_server_options(tmp_path) -> None:
     with pytest.raises(ConfigError, match="reload"):
         startup_config_from_data({**base, "reload": "yes"})
 
+    # auto_run: absent defaults False, the sample file turns it on, non-bool fails.
+    bare = {k: v for k, v in base.items() if k != "auto_run"}
+    assert startup_config_from_data(bare)[3] is False
+    assert startup_config_from_data(base)[3] is True
+    with pytest.raises(ConfigError, match="auto_run"):
+        startup_config_from_data({**base, "auto_run": "yes"})
+
+
+async def test_auto_run_starts_running_and_reset_re_enters_running(monkeypatch) -> None:
+    config = {
+        "train_id": "AUTO01",
+        "cabs": [{"cab_id": 1, "active": True}],
+        "physics": {"max_traction_accel": 1.0, "max_decel": 2.0},
+        "auto_run": True,
+    }
+    monkeypatch.setenv(TRAIN_CONFIG_ENV, json.dumps(config))
+    async with running_app(atp_endpoints=()) as c:
+        status = (await c.get("/api/status")).json()
+        assert status["simulation_state"] == "RUNNING"
+        assert status["time_mode"] == "REALTIME"
+        r = await c.post("/api/simulation/reset", json={})
+        assert r.status_code == 200
+        assert r.json()["simulation_state"] == "RUNNING"
+
 
 async def test_env_configured_listener_accepts_through_run_wiring(monkeypatch) -> None:
     server = TestAtpServer()
@@ -97,6 +121,14 @@ async def test_env_configured_listener_accepts_through_run_wiring(monkeypatch) -
             first = await server.wait_for_message()
             assert first["type"] == "train_state"
             assert "cab_id" not in first
+
+            # Live session telemetry covers the open peer.
+            session = body["sessions"][0]
+            assert len(body["sessions"]) == 1
+            assert session["host"] == "127.0.0.1"
+            assert session["state"] == "READY"
+            assert session["sent_count"] >= 1
+            assert "train_state" in session["last_outbound"]
     finally:
         await server.stop()
 
@@ -110,4 +142,4 @@ async def test_invalid_env_config_fails_startup(monkeypatch) -> None:
 
 async def test_no_endpoints_configured_exposes_empty_status(app_client) -> None:
     body = (await app_client.get("/api/atp/status")).json()
-    assert body == {"connections": []}
+    assert body == {"connections": [], "sessions": []}

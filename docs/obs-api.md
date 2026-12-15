@@ -44,7 +44,9 @@ OBS client:       disconnected ──TCP open──> connected ──close/error
 
 `GET /api/atp/status` reports listener readiness and the number of connected
 OBS clients (§6.2). Listener `READY` indicates that A-Train is accepting
-connections.
+connections. The same response carries per-session telemetry — peer address,
+socket state, message counters, and the last raw NDJSON line in each
+direction — for every open OBS connection.
 
 ### 1.4 Reconnection and backoff
 
@@ -164,18 +166,19 @@ the class tree — no type-name prefix matching.
 | `b64` | string or `null` |
 | `cnt` | integer |
 
-#### Track circuit reader (`tcr`) state fields
+#### Loco signaling (`loco_sig`) state fields
 
-The planned loco-signaling entry ships as the `tcr` OBS-family equipment:
-one entry per fitted cab joins the `equipments` array alongside `btm` and
-the STCS ATP entries.
+The loco-signaling entry ships as the `loco_sig` OBS-family equipment
+(track-circuit reader): one entry per fitted cab joins the `equipments`
+array alongside `btm` and the STCS ATP entries, carrying that cab's
+`loco_sig` instance values.
 
 | State field | Type | Notes |
 | ----------- | ---- | ----- |
 | `low_freq` | string or `null` | Low-frequency code, e.g. `"LU"`. `null` = never read since reset. Choice table in web-api.md. |
 | `carry_freq` | string or `null` | Carrier frequency, e.g. `"1701.4"`; `""` = no carrier (no-code section). `null` = never read. |
 
-Configured per cab with `{"type": "tcr", "cab_id": n}` (optional
+Configured per cab with `{"type": "loco_sig", "cab_id": n}` (optional
 `params.initial_low_frequency` / `params.initial_carry_frequency`); driven
 through the REST equipment control endpoint (web-api.md).
 
@@ -477,8 +480,13 @@ The same top level defines the train: `train_id`, `cabs`, `physics`, and
 ### 6.2 Channel status
 
 `GET /api/atp/status` reports each configured listener (`host`, `port`),
-listener lifecycle (`READY` / `STOPPED`), a `ready` boolean, and `active_peers`;
-see `web-api.md`.
+listener lifecycle (`READY` / `STOPPED`), a `ready` boolean, and `active_peers`,
+plus a `sessions` array with live adapter-local telemetry per open OBS peer:
+remote address, socket `state`, `connected_at`, `received_count`, `sent_count`,
+and the truncated `last_inbound` / `last_outbound` wire text with timestamps.
+Counters and last-message text stay in the ATP/API adapters and never enter
+simulation snapshots. Rates are computed client-side by polling and diffing
+the counters. See `web-api.md`.
 
 ---
 

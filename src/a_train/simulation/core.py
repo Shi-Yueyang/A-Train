@@ -54,6 +54,7 @@ class SimulationCore:
         *,
         train_configs: Sequence[TrainConfig] = (),
         fixed_step: float = _DEFAULT_FIXED_STEP,
+        auto_run: bool = False,
     ) -> None:
         self._command_queue = command_queue
         self._snapshot_subscribers = snapshot_subscribers
@@ -65,6 +66,12 @@ class SimulationCore:
         self._simulation_time = 0.0
         self._accumulator = 0.0
         self._monotonic_ref: float | None = None
+        # Startup policy (config auto_run): when set, the core is born running
+        # in real time and every simulation/reset re-enters RUNNING.
+        self._auto_run = auto_run
+        if auto_run:
+            self._state = SimulationState.RUNNING
+            self._time_mode = TimeMode.REALTIME
 
         self._sequence = 0
         self._results: dict[int, asyncio.Future[CommandResult]] = {}
@@ -220,7 +227,7 @@ class SimulationCore:
         return CommandResult()
 
     def _apply_reset(self) -> CommandResult:
-        self._state = SimulationState.STOPPED
+        self._state = SimulationState.RUNNING if self._auto_run else SimulationState.STOPPED
         self._simulation_time = 0.0
         self._accumulator = 0.0
         self._monotonic_ref = None

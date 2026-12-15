@@ -503,7 +503,7 @@ and therefore participate in link cuts.
 Equipment published to the OBS peer forms the OBS family, based at
 `domain/equipment/obs/`. A family member subclasses `ObsEquipment` — its own
 module may sit in `obs/` (the STCS ATP variants) or beside the base (BTM,
-TCR) — which narrows `cab_id` to `int` (OBS devices are always cab-scoped)
+LocoSig) — which narrows `cab_id` to `int` (OBS devices are always cab-scoped)
 and owns the shared key/cab plumbing. The registry derives `OBS_TYPES` from
 the class tree, plus `STCS_ATP_TYPES` from the declared ATP-command control
 type, so
@@ -974,7 +974,7 @@ train-simulator/
 │   │   ├── train.py                # Train aggregate and stable per-step update entry point.
 │   │   ├── physics.py              # Drive force, acceleration, speed, and position calculations.
 │   │   ├── facts.py                # Producer-named fact terminals and fact types (the equipment state bus vocabulary).
-│   │   ├── equipment/              # Doors, BTM, TCR, driving systems, ATP-brake, and switch-box equipment.
+│   │   ├── equipment/              # Doors, BTM, LocoSig, driving systems, ATP-brake, and switch-box equipment.
 │   │   │   └── obs/                # OBS family: cab-scoped devices published to the OBS peer (`ObsEquipment`).
 │   │   ├── control_laws/           # Speed-planning laws and the explicit CONTROL_LAWS registry.
 │   │   ├── motion.py               # Frozen TrainMotion observation shared by equipment and laws.

@@ -87,16 +87,22 @@ class DrivingSystemSnapshot:
 
 
 @dataclass(frozen=True)
-class TcrSnapshot:
-    """Read-only view of one cab's track-circuit reader.
+class LocoSigSnapshot:
+    """Read-only view of one cab's loco-signaling (track-circuit) reader.
 
     ``None`` means the reader has not been set since reset; an empty
     ``carry_frequency`` is a real level: no carrier (no-code section).
+    ``low_frequencies`` and ``carry_frequencies`` carry the full closed
+    choice tables, so clients build their selectors from published state
+    rather than a hard-coded copy (like the driving system's
+    ``control_options``).
     """
 
     cab_id: int = 0
     low_frequency: str | None = None
     carry_frequency: str | None = None
+    low_frequencies: tuple[str, ...] = ()
+    carry_frequencies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

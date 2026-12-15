@@ -151,8 +151,32 @@ class AtpConnectionResponse(BaseModel):
     active_peers: int = Field(description="Number of currently connected ATP clients.")
 
 
+class ObsSessionResponse(BaseModel):
+    """One live OBS peer session (obs-api.md §6.2)."""
+
+    peer: str = Field(description="Peer address as 'host:port'.")
+    host: str
+    port: int
+    state: str = Field(description='"READY" while the socket is open, else "CLOSED".')
+    connected_at: float = Field(description="Wall-clock POSIX seconds of acceptance.")
+    received_count: int = Field(description="NDJSON lines read from the peer.")
+    sent_count: int = Field(description="NDJSON messages written to the peer.")
+    last_inbound: str | None = Field(
+        default=None, description="Last raw line received (truncated), None until first."
+    )
+    last_inbound_at: float | None = None
+    last_outbound: str | None = Field(
+        default=None, description="Last message sent (truncated), None until first."
+    )
+    last_outbound_at: float | None = None
+
+
 class AtpStatusResponse(BaseModel):
     connections: list[AtpConnectionResponse]
+    sessions: list[ObsSessionResponse] = Field(
+        default_factory=list,
+        description="Adapter-local telemetry for each currently open OBS session.",
+    )
 
 
 def _serialize_equipment(equipment: tuple[object, ...]) -> list[object]:

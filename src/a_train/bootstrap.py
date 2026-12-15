@@ -43,9 +43,10 @@ async def lifespan(
     command_queue: asyncio.Queue[Command] = asyncio.Queue()
     snapshot_subscribers: list[asyncio.Queue[SimulationSnapshot]] = []
 
-    env_config: tuple[TrainConfig | None, list[dict[str, Any]]] | None = None
+    env_config: tuple[TrainConfig | None, list[dict[str, Any]], bool] | None = None
     if train_configs is None or atp_endpoints is None:
         env_config = _config_from_environment()
+    auto_run = env_config[2] if env_config is not None else False
 
     if train_configs is not None:
         configs = train_configs
@@ -57,6 +58,7 @@ async def lifespan(
         command_queue=command_queue,
         snapshot_subscribers=snapshot_subscribers,
         train_configs=configs,
+        auto_run=auto_run,
     )
     core_task = asyncio.create_task(core.run_loop(), name="simulation-core")
 
@@ -85,16 +87,17 @@ async def lifespan(
             pass
 
 
-def _config_from_environment() -> tuple[TrainConfig | None, list[dict[str, Any]]]:
+def _config_from_environment() -> tuple[TrainConfig | None, list[dict[str, Any]], bool]:
     """Decode the startup configuration set by the ``run`` command.
 
-    Returns ``(train_config | None, atp_endpoints)``; ``(None, [])`` when the
-    environment variable is unset (obs-api.md §6, config.py).
+    Returns ``(train_config | None, atp_endpoints, auto_run)``;
+    ``(None, [], False)`` when the environment variable is unset
+    (obs-api.md §6, config.py).
     """
 
     value = os.environ.get(TRAIN_CONFIG_ENV, "")
     if not value.strip():
-        return None, []
+        return None, [], False
     return decode_config(value)
 
 

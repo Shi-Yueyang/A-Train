@@ -131,6 +131,9 @@ const state = {
   // equipment instance key ("driving_1"). A snapshot never overwrites a
   // control the operator has edited but not yet applied.
   dirty: {},
+  // OBS sessions tab: poll timer plus per-session counter samples used to
+  // derive receive/send rates between polls (adapter telemetry, wall clock).
+  obs: { timer: null, samples: {} },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -448,10 +451,16 @@ function renderEquipmentControls(equipment) {
     prefix(byType(equipment, "btm")),
     () => byType(equipment, "btm").map(buildBtmCard)
   );
+  ensurePanels(
+    $("loco-sig-panels"),
+    prefix(byType(equipment, "loco_sig")),
+    () => byType(equipment, "loco_sig").map(buildLocoSigCard)
+  );
   syncDrivingPanels(equipment);
   syncDoorCards(equipment);
   syncSwitchBoxes(equipment);
   syncBtmCards(equipment);
+  syncLocoSigCards(equipment);
 }
 
 function dirtyKey(key) {
@@ -885,6 +894,82 @@ function syncBtmCards(equipment) {
   }
 }
 
+// Sentinel selector value for a loco_sig field the reader has not reported
+// yet (snapshot null). It is not a member of either choice table, so a real
+// change always carries a settable value; "" is a legitimate carrier level
+// (no carrier) and must not be conflated with "unset".
+const LOCO_SIG_UNSET = "__unset__";
+
+function locoSigSelect(values, labels) {
+  return selectEl(
+    [LOCO_SIG_UNSET, ...values],
+    ["— (not set)", ...labels]
+  );
+}
+
+function locoSigLevelText(value, emptyLabel) {
+  if (value == null) return "—";
+  return value === "" ? emptyLabel : value;
+}
+
+function buildLocoSigCard(entry) {
+  const key = entry.key;
+  const card = document.createElement("article");
+  card.className = "equipment-card loco-sig-card";
+  card.dataset.key = key;
+
+  const heading = document.createElement("h3");
+  heading.textContent = key;
+  card.appendChild(heading);
+
+  const readout = document.createElement("p");
+  readout.className = "stcs-raw";
+  card.appendChild(readout);
+
+  // Choice tables come from the published loco_sig state, so the API stays
+  // the single source of the option list.
+  const lowValues = entry.state?.low_frequencies ?? [];
+  const carryValues = entry.state?.carry_frequencies ?? [];
+  const low = locoSigSelect(lowValues, lowValues);
+  const carry = locoSigSelect(
+    carryValues,
+    carryValues.map((value) => (value === "" ? "no carrier" : value))
+  );
+  low.onchange = () => {
+    if (low.value !== LOCO_SIG_UNSET) setEquipment(key, { low_frequency: low.value });
+  };
+  carry.onchange = () => {
+    if (carry.value !== LOCO_SIG_UNSET)
+      setEquipment(key, { carry_frequency: carry.value });
+  };
+
+  const row = document.createElement("div");
+  row.className = "controls";
+  const resetBtn = document.createElement("button");
+  resetBtn.textContent = "Reset";
+  resetBtn.onclick = () =>
+    postCommand(`/trains/${state.selectedTrainId}/equipment/${key}/reset`, {});
+  row.append(labeled("Low frequency", low), labeled("Carrier", carry), resetBtn);
+  card.appendChild(row);
+
+  card.widgets = { readout, low, carry };
+  return makeControlCardCollapsible(card);
+}
+
+function syncLocoSigCards(equipment) {
+  for (const card of $("loco-sig-panels").children) {
+    const entry = equipment.find((item) => item.key === card.dataset.key);
+    if (!entry || !card.widgets) continue;
+    const s = entry.state || {};
+    setLiveText(
+      card.widgets.readout,
+      `cab ${s.cab_id} · low ${locoSigLevelText(s.low_frequency, "—")} · carrier ${locoSigLevelText(s.carry_frequency, "no carrier")}`
+    );
+    card.widgets.low.value = s.low_frequency ?? LOCO_SIG_UNSET;
+    card.widgets.carry.value = s.carry_frequency ?? LOCO_SIG_UNSET;
+  }
+}
+
 function renderLinksPanel(train) {
   const sourceSel = $("cut-source");
   const targetSel = $("cut-target");
@@ -1309,6 +1394,247 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(connectWs, 1000);
 }
 
+// -- Views: three tabs --------------------------------------------------------
+//
+// Tab 1 hosts the simulation and train controls, tab 2 the read-only train
+// state, tab 3 the live OBS session info. Panels share the snapshot render
+// path; the OBS panel additionally polls GET /api/atp/status once a second
+// while visible (web-api.md: rates are computed here by diffing counters).
+
+const TAB_IDS = ["tab-control", "tab-state", "tab-obs"];
+
+function selectTab(tabId, focus) {
+  for (const id of TAB_IDS) {
+    const on = id === tabId;
+    const tab = $(id);
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $(`panel-${id.slice(4)}`).hidden = !on;
+  }
+  if (focus) $(tabId).focus();
+  if (tabId === "tab-obs") startObsPolling();
+  else stopObsPolling();
+}
+
+function initTabs() {
+  const tabs = TAB_IDS.map((id) => $(id));
+  tabs.forEach((tab, index) => {
+    tab.onclick = () => selectTab(tab.id, false);
+    tab.onkeydown = (ev) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+      if (step) {
+        ev.preventDefault();
+        selectTab(TAB_IDS[(index + step + tabs.length) % tabs.length], true);
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        selectTab(TAB_IDS[0], true);
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        selectTab(TAB_IDS[tabs.length - 1], true);
+      }
+    };
+  });
+  selectTab("tab-control", false);
+}
+
+// -- OBS session live info -----------------------------------------------------
+
+function startObsPolling() {
+  pollObsStatus();
+  if (!state.obs.timer) state.obs.timer = setInterval(pollObsStatus, 1000);
+}
+
+function stopObsPolling() {
+  if (state.obs.timer) {
+    clearInterval(state.obs.timer);
+    state.obs.timer = null;
+  }
+}
+
+async function pollObsStatus() {
+  const res = await fetchJson("/atp/status");
+  renderObsStatus(res.ok ? res.data : null);
+}
+
+function sessionSig(session) {
+  return `${session.host}:${session.port}:${Math.round(session.connected_at)}`;
+}
+
+function fmtRate(rate) {
+  return rate == null ? "—" : `${rate.toFixed(1)} msg/s`;
+}
+
+function fmtUptime(connectedAt, now) {
+  const secs = Math.max(0, Math.floor(now - connectedAt));
+  const m = Math.floor(secs / 60);
+  return `${m}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+function prettyWire(text) {
+  if (text == null) return "— none yet";
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text; // malformed or truncated raw line
+  }
+}
+
+function obsChip(state) {
+  const chip = document.createElement("span");
+  chip.className = `ws-status ${state === "READY" ? "live" : "disconnected"}`;
+  chip.textContent = state.toLowerCase();
+  return chip;
+}
+
+function buildListenerRow(conn) {
+  const row = document.createElement("div");
+  row.className = "cut-row";
+  const label = document.createElement("span");
+  label.textContent = `${conn.host}:${conn.port}`;
+  const chip = obsChip(conn.state);
+  const peers = document.createElement("span");
+  peers.className = "obs-peers";
+  row.append(label, chip, peers);
+  row.widgets = { chip, peers };
+  return row;
+}
+
+function buildSessionCard(session) {
+  const card = document.createElement("article");
+  card.className = "equipment-card session-card";
+  card.dataset.key = sessionSig(session);
+
+  const heading = document.createElement("h3");
+  heading.textContent = session.peer;
+  card.appendChild(heading);
+
+  const stateRow = document.createElement("div");
+  stateRow.className = "obs-state-row";
+  const chip = obsChip(session.state);
+  const uptime = document.createElement("span");
+  uptime.className = "stcs-raw";
+  stateRow.append(chip, uptime);
+  card.appendChild(stateRow);
+
+  const stats = document.createElement("div");
+  stats.className = "session-stats";
+  const cells = {};
+  for (const [name, label] of [
+    ["rx", "Received"],
+    ["tx", "Sent"],
+    ["rxRate", "Receive rate"],
+    ["txRate", "Send rate"],
+    ["rxAt", "Last in"],
+    ["txAt", "Last out"],
+  ]) {
+    const cell = document.createElement("div");
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    const value = document.createElement("b");
+    value.textContent = "—";
+    cell.append(caption, value);
+    stats.appendChild(cell);
+    cells[name] = value;
+  }
+  card.appendChild(stats);
+
+  const blocks = {};
+  for (const [name, label] of [
+    ["in", "Latest received"],
+    ["out", "Latest sent"],
+  ]) {
+    const caption = document.createElement("span");
+    caption.className = "btm-mode-label";
+    caption.textContent = label;
+    const pre = document.createElement("pre");
+    pre.className = "obs-json";
+    card.append(caption, pre);
+    blocks[name] = pre;
+  }
+
+  card.widgets = { chip, uptime, ...cells, inPre: blocks.in, outPre: blocks.out };
+  return makeControlCardCollapsible(card);
+}
+
+function renderObsStatus(data) {
+  const host = $("obs-listener-rows");
+  if (!data) {
+    if (host.dataset.signature !== "error") {
+      host.dataset.signature = "error";
+      const p = document.createElement("p");
+      p.className = "equipment-empty";
+      p.textContent = "OBS status unavailable (simulator unreachable)";
+      host.replaceChildren(p);
+    }
+    return;
+  }
+  const conns = data.connections || [];
+  const sig = conns.map((c) => `${c.host}:${c.port}:${c.state}`).join(",") || "none";
+  if (host.dataset.signature !== sig) {
+    host.dataset.signature = sig;
+    if (!conns.length) {
+      const p = document.createElement("p");
+      p.className = "equipment-empty";
+      p.textContent = "No OBS listeners configured";
+      host.replaceChildren(p);
+    } else {
+      host.replaceChildren(...conns.map(buildListenerRow));
+    }
+  }
+  for (const [index, conn] of conns.entries()) {
+    const row = host.children[index];
+    if (!row || !row.widgets) continue;
+    row.widgets.chip.className = `ws-status ${conn.state === "READY" ? "live" : "disconnected"}`;
+    row.widgets.chip.textContent = conn.state.toLowerCase();
+    row.widgets.peers.textContent =
+      `${conn.active_peers} peer${conn.active_peers === 1 ? "" : "s"}`;
+  }
+
+  const sessions = data.sessions || [];
+  const live = new Set(sessions.map(sessionSig));
+  for (const key of Object.keys(state.obs.samples)) {
+    if (!live.has(key)) delete state.obs.samples[key];
+  }
+  $("obs-empty").hidden = sessions.length > 0;
+  ensurePanels(
+    $("obs-session-cards"),
+    sessions.map(sessionSig).join(","),
+    () => sessions.map(buildSessionCard)
+  );
+  const now = Date.now() / 1000;
+  for (const card of $("obs-session-cards").children) {
+    const session = sessions.find((s) => sessionSig(s) === card.dataset.key);
+    if (!session || !card.widgets) continue;
+    const w = card.widgets;
+    w.chip.className = `ws-status ${session.state === "READY" ? "live" : "disconnected"}`;
+    w.chip.textContent = session.state.toLowerCase();
+    w.uptime.textContent = `up ${fmtUptime(session.connected_at, now)} · opened ${formatWallClock(session.connected_at)}`;
+    w.rx.textContent = String(session.received_count);
+    w.tx.textContent = String(session.sent_count);
+    const prev = state.obs.samples[card.dataset.key];
+    const dt = prev ? now - prev.t : 0;
+    w.rxRate.textContent =
+      prev && dt > 0 ? fmtRate((session.received_count - prev.rx) / dt) : "—";
+    w.txRate.textContent =
+      prev && dt > 0 ? fmtRate((session.sent_count - prev.tx) / dt) : "—";
+    state.obs.samples[card.dataset.key] = {
+      t: now,
+      rx: session.received_count,
+      tx: session.sent_count,
+    };
+    w.rxAt.textContent = session.last_inbound_at
+      ? formatWallClock(session.last_inbound_at)
+      : "—";
+    w.txAt.textContent = session.last_outbound_at
+      ? formatWallClock(session.last_outbound_at)
+      : "—";
+    const inText = prettyWire(session.last_inbound);
+    const outText = prettyWire(session.last_outbound);
+    if (w.inPre.textContent !== inText) w.inPre.textContent = inText;
+    if (w.outPre.textContent !== outText) w.outPre.textContent = outText;
+  }
+}
+
 // -- Controls ----------------------------------------------------------------
 
 function timeModeBody() {
@@ -1318,6 +1644,7 @@ function timeModeBody() {
 }
 
 function bind() {
+  initTabs();
   for (const card of document.querySelectorAll("#train-control-cards > .equipment-card")) {
     makeControlCardCollapsible(card);
   }
