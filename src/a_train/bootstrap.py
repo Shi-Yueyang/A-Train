@@ -46,12 +46,17 @@ async def lifespan(
     env_config: tuple[TrainConfig | None, list[dict[str, Any]], bool] | None = None
     if train_configs is None or atp_endpoints is None:
         env_config = _config_from_environment()
-    auto_run = env_config[2] if env_config is not None else False
 
+    # The startup run policy travels with the train's source: an explicitly
+    # supplied train config (tests, embedded use) keeps the core's own default
+    # of booting stopped; only the environment-configured production start
+    # honours auto_run.
+    auto_run = False
     if train_configs is not None:
         configs = train_configs
     elif env_config is not None and env_config[0] is not None:
         configs = (env_config[0],)
+        auto_run = env_config[2]
     else:
         raise ConfigError("train configuration is required; start with: a-train train.json")
     core = SimulationCore(

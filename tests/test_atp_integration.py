@@ -120,7 +120,7 @@ async def test_manual_step_publishes_identical_train_state_to_both_peers() -> No
             assert all(set(item) == {"type", "cab", "state"} for item in equipment)
             assert all("cab" not in item["state"] for item in equipment)
             assert all(
-                set(item["state"]) == {"digital_out", "analogue_out"}
+                set(item["state"]) == {"digital_out"}
                 for item in equipment
                 if item["type"].startswith("obs_stcs_atp")
             )
@@ -287,13 +287,13 @@ async def test_atp_signal_asserts_state_and_shows_in_train_state() -> None:
             core_state = await _wait_stcs_atp(c, last_command="0111")
             assert before <= core_state["last_command_time"] <= time.time()
 
-            # Only the feedback lines ride subsequent TRAIN_STATEs;
+            # Only the packed digital-out line rides subsequent TRAIN_STATEs;
             # the raw command and named state maps stay off the wire.
             message = await _next_train_state_with_stcs(
                 server, {"digital_out": core_state["train_out_signal"]}
             )
             state = _wire_entry(message, "obs_stcs_atp_duo", 1)
-            assert state == {"digital_out": core_state["train_out_signal"], "analogue_out": []}
+            assert state == {"digital_out": core_state["train_out_signal"]}
 
             # A shorter signal replaces the previous raw signal in the core
             # and restamps its arrival time with the current wall-clock time.

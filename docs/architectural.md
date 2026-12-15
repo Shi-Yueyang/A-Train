@@ -502,11 +502,18 @@ and therefore participate in link cuts.
 
 Equipment published to the OBS peer forms the OBS family, based at
 `domain/equipment/obs/`. A family member subclasses `ObsEquipment` — its own
-module may sit in `obs/` (the STCS ATP variants) or beside the base (BTM,
+module may sit in `obs/` (the STCS ATP variants, Pusu ATP) or beside the
+base (BTM,
 LocoSig) — which narrows `cab_id` to `int` (OBS devices are always cab-scoped)
-and owns the shared key/cab plumbing. The registry derives `OBS_TYPES` from
-the class tree, plus `STCS_ATP_TYPES` from the declared ATP-command control
-type, so
+and owns the shared key/cab plumbing. The base also owns the protocol-signal
+machinery: `SignalDefinition` rows with the `Invert`/`Or`/`Nand`/`Follow` derivation
+algebra, and a composable `SignalStore` carrying the asserted store, bit-string
+and named-map ingestion, settle-on-block freezing, the read-time fold, packed
+and named snapshot projection, and table-default reset. Each device keeps its
+own name-resolution precedence (which map a name may live in) via the store's
+`resolve` hook. The registry derives `OBS_TYPES` from
+the class tree, plus `ATP_COMMAND_TYPES` from the controls that declare the
+raw ATP command field, so
 adapters address families by declaration — never by type-name string
 prefixes. Future OBS devices join the wire by inheriting `ObsEquipment`
 alone.

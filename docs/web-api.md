@@ -68,7 +68,6 @@ commands:
         "last_command": null,
         "last_command_time": null,
         "train_out_signal": "110110000000000000000000000000",
-        "analogue_out": [0.0, 0.0],
         "train_in_states": [ { "name": "emergency_brake_1", "value": false, "blockable": false, "blocked": false } ],
         "train_out_states": [ { "name": "emergency_brake_1_inner_feedback", "value": true, "blockable": true, "blocked": false } ]
     } }
@@ -187,8 +186,9 @@ Pauses the core. Idempotent while paused or stopped. Body: none.
 
 Restores the configured initial world state, sets `simulation_time` to `0.0`,
 clears all control, equipment, and link-cut state, and leaves the core
-`STOPPED` — or re-enters `RUNNING` when the startup config sets
-`"auto_run": true`.
+`STOPPED` — or re-enters `RUNNING` under `auto_run`, the default startup
+policy (set `"auto_run": false` in the startup config to boot and stay
+stopped).
 Body: none.
 
 **Response 200**: `StatusResponse`.
@@ -309,7 +309,8 @@ types, and required-ness):
 | `door` | `command`: `"open"` / `"close"` (required). |
 | `btm` | `data`: base64 opaque payload (obs-api.md §3.2); invalid base64 → 400. `telegram`: complete JSON CTCS balise telegram encoded exactly as supplied (btm-telegram.md); mutually exclusive with `data`. `cab_id`: optional consistency check. |
 | `loco_sig` | `low_frequency` / `carry_frequency`: closed string choice tables (obs-api.md §3.1); at least one required per request. |
-| `obs_stcs_atp_duo` | `command` (raw ATP→train bit string), `train_out_signal`, `train_in_signals`, `train_out_signals`, `block`, `unblock`, `analogue_out`; semantics below. |
+| `obs_stcs_atp_duo` | `command` (raw ATP→train bit string), `train_out_signal`, `train_in_signals`, `train_out_signals`, `block`, `unblock`; semantics below. |
+| `pusu_atp` | Same panel contract as `obs_stcs_atp_duo` over the Pusu bit layout (obs-api.md §4.2); the two `*_brake_feedback` rows are derived (blockable), handle rows mirror the driving system. |
 | `driving_system` | `mode`, `direction`, `acceleration`, `control_mode`, and the law targets `target_speed`, `target_position`, `max_speed`, `speed_gain`; semantics below. |
 | `switch_box` | `position`: `"c2"` / `"auto"` / `"cbtc"`; `c2_authorized` / `cbtc_authorized` booleans. |
 
@@ -455,7 +456,6 @@ by equipment type (§3.5).
         "last_command": null,
         "last_command_time": null,
         "train_out_signal": "110110000000000000000000000000",
-        "analogue_out": [0.0, 0.0],
         "train_in_states": [ { "name": "emergency_brake_1", "value": false, "blockable": false, "blocked": false } ],
         "train_out_states": [ { "name": "emergency_brake_1_inner_feedback", "value": true, "blockable": true, "blocked": false } ]
     } }
@@ -492,10 +492,7 @@ at which the core applied that command (null until the first command, cleared
 by reset); `train_in_states` and `train_out_states` are every
 decoded signal as `{name, value, blockable, blocked}` in bit order (17 train-in, 30 train-out;
 names and meanings in obs-api.md §4.2); `train_out_signal` is the train-out
-state as one bit string; `analogue_out` is the numeric feedback array whose
-length is the instance's `analogue_channels` train-config parameter
-(default 0), zero at startup; channels are written sparsely through the
-`analogue_out` request field and re-zeroed by `simulation/reset`. Each signal row's `blockable` is true exactly for the six train-out
+state as one bit string. Each signal row's `blockable` is true exactly for the six train-out
 signals whose value STCS derives from other signals it holds — the four brake
 feedback rows, `turnback_activation_feedback`, and `sleep_signal` — and `blocked` reports the active freeze set through `block`/`unblock`
 (cleared by `simulation/reset`). Every other row — train-in bits, asserted
@@ -520,6 +517,18 @@ only when that system is exclusively authorized; equal authorization values
 in AUTO leave all four rows low. `system_switch_c2` / `system_switch_auto` /
 `system_switch_cbtc` mirror the fitted `switch_box_<cab>` one-hot; unfitted
 cabs keep those rows and the `c2_control_state_*` rows operator-owned.
+
+**`pusu_atp_<cab_id>` state**: same field shape as STCS Duo
+(`last_command`, `last_command_time`, `train_out_signal`,
+`train_in_states`, `train_out_states`) over the 8-input / 7-output Pusu
+layout (obs-api.md §4.2). `emergency_brake_feedback` and
+`service_brake_feedback` follow their train-in signals at read time and are
+the only `blockable` rows; `direction_handle_mutual` (zero position),
+`direction_handle_forward` / `direction_handle_backward` /
+`traction_handle_traction` / `traction_handle_brake` mirror the cab's
+`driving_system_<cab>` handle fact at ingest (stale-not-zeroed under a link
+cut); the input rows are operator-asserted. The panel reports only — it emits no
+train-facing intents yet.
 
 Future addons add entries without changing existing physical fields; a train
 without an equipment instance simply omits that entry.

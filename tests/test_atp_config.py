@@ -69,12 +69,28 @@ def test_startup_file_carries_server_options(tmp_path) -> None:
     with pytest.raises(ConfigError, match="reload"):
         startup_config_from_data({**base, "reload": "yes"})
 
-    # auto_run: absent defaults False, the sample file turns it on, non-bool fails.
+    # auto_run: absent defaults True, explicit false opts out, non-bool fails.
     bare = {k: v for k, v in base.items() if k != "auto_run"}
-    assert startup_config_from_data(bare)[3] is False
-    assert startup_config_from_data(base)[3] is True
+    assert startup_config_from_data(bare)[3] is True
+    assert startup_config_from_data({**base, "auto_run": False})[3] is False
     with pytest.raises(ConfigError, match="auto_run"):
         startup_config_from_data({**base, "auto_run": "yes"})
+
+
+async def test_auto_run_defaults_on_and_off_survives_handoff(monkeypatch) -> None:
+    base = {
+        "train_id": "AUTO01",
+        "cabs": [{"cab_id": 1, "active": True}],
+        "physics": {"max_traction_accel": 1.0, "max_decel": 2.0},
+    }
+    monkeypatch.setenv(TRAIN_CONFIG_ENV, json.dumps(base))
+    async with running_app(atp_endpoints=()) as c:
+        status = (await c.get("/api/status")).json()
+        assert status["simulation_state"] == "RUNNING"
+    monkeypatch.setenv(TRAIN_CONFIG_ENV, json.dumps({**base, "auto_run": False}))
+    async with running_app(atp_endpoints=()) as c:
+        status = (await c.get("/api/status")).json()
+        assert status["simulation_state"] == "STOPPED"
 
 
 async def test_auto_run_starts_running_and_reset_re_enters_running(monkeypatch) -> None:

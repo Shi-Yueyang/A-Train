@@ -9,10 +9,22 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from a_train import __main__ as cli
+from a_train.config import TRAIN_CONFIG_ENV
+
+VALID_TRAIN = {
+    "train_id": "DISC01",
+    "cabs": [{"cab_id": 1, "active": True}],
+    "physics": {"max_traction_accel": 1.0, "max_decel": 2.0},
+}
 
 
 def test_cli_help_documents_run_command() -> None:
@@ -30,12 +42,42 @@ def test_cli_takes_only_the_positional_config_file() -> None:
 
     args = parser.parse_args(["my_train.json"])
     assert args.config == "my_train.json"
+    assert parser.parse_args([]).config is None
 
     # Startup options are config-file fields now, not CLI flags.
-    import pytest
-
     with pytest.raises(SystemExit):
         parser.parse_args(["--host", "0.0.0.0", "my_train.json"])
+
+
+def test_find_default_config_prefers_exact_then_alphabetical(tmp_path) -> None:
+    assert cli.find_default_config(tmp_path) is None
+    (tmp_path / "train.zulu.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "train.alpha.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("{}", encoding="utf-8")
+    assert Path(cli.find_default_config(tmp_path)).name == "train.alpha.json"
+    (tmp_path / "train.json").write_text("{}", encoding="utf-8")
+    assert Path(cli.find_default_config(tmp_path)).name == "train.json"
+
+
+def test_main_without_argument_discovers_config(tmp_path, monkeypatch) -> None:
+    (tmp_path / "train.disc.json").write_text(json.dumps(VALID_TRAIN), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(TRAIN_CONFIG_ENV, raising=False)
+    captured: dict = {}
+    monkeypatch.setattr("uvicorn.run", lambda _app, **kwargs: captured.update(kwargs))
+    try:
+        assert cli.main([]) == 0
+        handoff = json.loads(os.environ[TRAIN_CONFIG_ENV])
+    finally:
+        os.environ.pop(TRAIN_CONFIG_ENV, None)
+    assert handoff["train_id"] == "DISC01"
+    assert captured["host"] == "127.0.0.1"
+
+
+def test_main_without_any_config_reports_error(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert cli.main([]) == 2
+    assert "'train.json'" in capsys.readouterr().err
 
 
 async def test_application_starts_and_stops_cleanly(app_client) -> None:

@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from a_train.domain.train import EquipmentConfig, TrainConfig
+from a_train.domain.train import TrainConfig
 from tests.support.app import running_app
 
 T1 = TrainConfig(
@@ -22,22 +22,6 @@ T1 = TrainConfig(
     max_traction_accel=1.0,
     max_decel=2.0,
     initial_position=0.0,
-)
-
-T_ANALOGUE = TrainConfig(
-    train_id="TRAIN001",
-    cab_ids=(1,),
-    initial_active_cab=1,
-    max_traction_accel=1.0,
-    max_decel=2.0,
-    initial_position=0.0,
-    equipment_configs=(
-        EquipmentConfig(
-            "obs_stcs_atp_duo",
-            "obs_stcs_atp_duo_1",
-            {"cab_id": 1, "analogue_channels": 2},
-        ),
-    ),
 )
 
 
@@ -734,35 +718,3 @@ async def test_block_freezes_sleep_derivation_from_cab_activation() -> None:
         status, snap = await _equipment(c, "obs_stcs_atp_duo_1", unblock=["sleep_signal"])
         assert status == 200
         assert _out_bits(snap)["sleep_signal"]["value"] is True
-
-
-# -- STCS analogue_out: sparse numeric channel writes --------------------------
-
-
-async def test_analogue_out_writes_sparse_and_reset_rezeros() -> None:
-    async with running_app([T_ANALOGUE]) as c:
-        status, snap = await _equipment(c, "obs_stcs_atp_duo_1", analogue_out={"1": 2.5})
-        assert status == 200
-        stcs = next(e for e in snap["equipment"] if e["key"] == "obs_stcs_atp_duo_1")
-        assert stcs["state"]["analogue_out"] == [0.0, 2.5]
-
-        # Sparse: an omitted channel keeps its written value.
-        status, snap = await _equipment(c, "obs_stcs_atp_duo_1", analogue_out={"0": -1.25})
-        assert status == 200
-        stcs = next(e for e in snap["equipment"] if e["key"] == "obs_stcs_atp_duo_1")
-        assert stcs["state"]["analogue_out"] == [-1.25, 2.5]
-
-        # Out-of-range index, unknown channel count, and empty updates are rejected.
-        for bad in [{"2": 1.0}, {"0": "fast"}, {}]:
-            status, _ = await _equipment(c, "obs_stcs_atp_duo_1", analogue_out=bad)
-            assert status in (400, 422)
-
-        await c.post("/api/simulation/reset")
-        stcs = next(e for e in (await _train(c))["equipment"] if e["key"] == "obs_stcs_atp_duo_1")
-        assert stcs["state"]["analogue_out"] == [0.0, 0.0]
-
-
-async def test_analogue_out_rejected_without_channels() -> None:
-    async with running_app([T1]) as c:
-        status, _ = await _equipment(c, "obs_stcs_atp_duo_1", analogue_out={"0": 1.0})
-        assert status == 400

@@ -90,7 +90,7 @@ example:
 		{"type": "door", "params": {"side": "left"}},
 		{"type": "door", "params": {"side": "right"}},
 		{"type": "btm", "cab_id": 1},
-		{"type": "obs_stcs_atp_duo", "cab_id": 1, "params": {"analogue_channels": 2}},
+		{"type": "obs_stcs_atp_duo", "cab_id": 1},
 		{"type": "switch_box", "cab_id": 1}
 	],
 	"obs_host": "127.0.0.1:8102",
@@ -103,12 +103,10 @@ Cab entries may set `key_inserted` to `true` to start with the key inserted;
 omitted values default to `false`. Reset restores each cab's configured key
 state. Equipment keys are generated internally as unique REST addresses; cab-scoped
 equipment must be unique by `(type, cab_id)`, which is also how OBS wire
-messages address instances. `obs_stcs_atp_*` instances accept an
-`analogue_channels` param (default 0) sizing their zero-filled
-`analogue_out` feedback array. The switch box owns its authorization states;
+messages address instances. The switch box owns its authorization states;
 CBTC switch logic connects over the same HTTP server at `/ws/cbtc`. The
 supported equipment types are `door`, `btm`, `driving_system`,
-`obs_stcs_atp_duo`, `obs_stcs_atp_solo`, and `switch_box`. A `driving_system`
+`obs_stcs_atp_duo`, `obs_stcs_atp_solo`, `pusu_atp`, and `switch_box`. A `driving_system`
 selects its speed-planning control law at runtime through `control_mode`
 (`manual` or a registered law name, currently `hold_speed` or
 `stopping_envelope`).

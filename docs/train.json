@@ -62,10 +62,7 @@
     },
     {
       "type": "obs_stcs_atp_duo",
-      "cab_id": 1,
-      "params": {
-        "analogue_channels": 2
-      }
+      "cab_id": 1
     },
     {
       "type": "obs_stcs_atp_duo",

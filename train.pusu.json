@@ -35,6 +35,10 @@
         "initial_direction": "off",
         "initial_acceleration": 0.0
       }
+    },
+    {
+      "type": "pusu_atp",
+      "cab_id": 1
     }
   ],
   "obs_host": "127.0.0.1:8102",

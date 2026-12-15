@@ -125,7 +125,6 @@ const state = {
   trains: [],
   selectedTrainId: null,
   error: null,
-  notice: null,
   ws: "connecting",
   // Per-control unsaved-intent flags keyed by control id ("drive") or
   // equipment instance key ("driving_1"). A snapshot never overwrites a
@@ -172,7 +171,6 @@ function setState(status, trains) {
   state.status = status;
   state.trains = trains;
   state.error = null;
-  state.notice = null;
   if (!trains.some((t) => t.train_id === state.selectedTrainId)) {
     state.selectedTrainId = trains[0] ? trains[0].train_id : null;
   }
@@ -212,7 +210,6 @@ async function postCommand(path, body, method = "POST") {
   const res = await fetchJson(path, options);
   if (res.ok) {
     state.error = null;
-    state.notice = "ok";
     // The resulting snapshot is delivered over /ws. Fall back to REST only if
     // the socket is not open.
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -223,7 +220,6 @@ async function postCommand(path, body, method = "POST") {
   } else {
     state.error =
       (res.data && res.data.detail) || `Request failed (HTTP ${res.status})`;
-    state.notice = null;
     renderMessage();
   }
   return res.ok;
@@ -319,7 +315,9 @@ function renderTrainState() {
   setLiveText(pre, lines.join("\n"));
 
   const isStcsAtp = (entry) =>
-    entry.type === "obs_stcs_atp_duo" || entry.type === "obs_stcs_atp_solo";
+    entry.type === "obs_stcs_atp_duo" ||
+    entry.type === "obs_stcs_atp_solo" ||
+    entry.type === "pusu_atp";
   renderStcs(stcsEl, equipment.filter(isStcsAtp));
   renderEquipment(equipmentEl, equipment.filter((entry) => !isStcsAtp(entry)));
   syncSlider("drive", sel.drive_demand);
@@ -1025,34 +1023,47 @@ function fillOptions(select, values) {
 
 function renderEquipment(container, equipment) {
   if (hasTextSelectionWithin(container)) return;
-  container.replaceChildren();
-  if (!equipment.length) {
-    const empty = document.createElement("p");
-    empty.className = "equipment-empty";
-    empty.textContent = "No equipment reported";
-    container.appendChild(empty);
-    return;
+  // Cards are rebuilt only when the addressed set changes; a full
+  // replaceChildren() per snapshot frame collapses the container height and
+  // yanks the page scroll back to the top. State text updates in place.
+  const signature = equipment.map((entry) => `${entry.key}:${entry.type}`).join(",");
+  if (container.dataset.signature !== signature) {
+    container.dataset.signature = signature;
+    container.replaceChildren();
+    if (!equipment.length) {
+      const empty = document.createElement("p");
+      empty.className = "equipment-empty";
+      empty.textContent = "No equipment reported";
+      container.appendChild(empty);
+      return;
+    }
+
+    for (const entry of equipment) {
+      const card = document.createElement("article");
+      card.className = "equipment-card";
+      card.dataset.key = entry.key;
+
+      const heading = document.createElement("h3");
+      heading.textContent = entry.key;
+      card.appendChild(heading);
+
+      const details = document.createElement("pre");
+      card.appendChild(details);
+      const row = document.createElement("div");
+      row.className = "controls";
+      const resetBtn = document.createElement("button");
+      resetBtn.textContent = "Reset";
+      resetBtn.onclick = () => postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}/reset`, {});
+      row.appendChild(resetBtn);
+      card.appendChild(row);
+      container.appendChild(card);
+    }
   }
-
   for (const entry of equipment) {
-    const card = document.createElement("article");
-    card.className = "equipment-card";
-
-    const heading = document.createElement("h3");
-    heading.textContent = entry.key;
-    card.appendChild(heading);
-
-    const details = document.createElement("pre");
-    details.textContent = JSON.stringify(entry.state, null, 2);
-    card.appendChild(details);
-    const row = document.createElement("div");
-    row.className = "controls";
-    const resetBtn = document.createElement("button");
-    resetBtn.textContent = "Reset";
-    resetBtn.onclick = () => postCommand(`/trains/${state.selectedTrainId}/equipment/${entry.key}/reset`, {});
-    row.appendChild(resetBtn);
-    card.appendChild(row);
-    container.appendChild(card);
+    const pre = container.querySelector(
+      `article[data-key="${CSS.escape(entry.key)}"] pre`
+    );
+    if (pre) setLiveText(pre, JSON.stringify(entry.state, null, 2));
   }
 }
 
@@ -1154,7 +1165,7 @@ function buildStcsCard(entry) {
   card.dataset.key = entry.key;
 
   const heading = document.createElement("h3");
-  const cabMatch = /^obs_stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
+  const cabMatch = /^(?:obs_stcs_atp_(?:duo|solo)|pusu_atp)_(\d+)$/.exec(entry.key);
   const cabLabel = cabMatch ? `Cab ${cabMatch[1]}` : "Cab —";
   heading.textContent = entry.key;
   card.appendChild(heading);
@@ -1194,11 +1205,6 @@ function buildStcsCard(entry) {
   signalInputs.append(inField, outField);
   card.appendChild(signalInputs);
 
-  const analogueHost = document.createElement("div");
-  analogueHost.className = "stcs-analogue";
-  analogueHost.dataset.count = "0";
-  card.appendChild(analogueHost);
-
   const actions = document.createElement("div");
   actions.className = "controls stcs-actions";
   const reset = document.createElement("button");
@@ -1222,64 +1228,13 @@ function buildStcsCard(entry) {
     tables.push(tableHost);
   }
   card.appendChild(columns);
-  card.widgets = { raw, tables, analogueHost, analogueInputs: [] };
+  card.widgets = { raw, tables };
   return card;
-}
-
-let analogueEditorSeq = 0;
-
-function syncAnalogueEditor(widgets, key, values) {
-  const host = widgets.analogueHost;
-  const list = Array.isArray(values) ? values : [];
-  if (!list.length) {
-    if (host.dataset.count !== "0") {
-      host.replaceChildren();
-      host.dataset.count = "0";
-      widgets.analogueInputs = [];
-    }
-    return;
-  }
-  if (host.dataset.count !== String(list.length)) {
-    analogueEditorSeq += 1;
-    const inputs = list.map((value, index) => {
-      const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
-      input.value = String(value);
-      input.setAttribute("aria-label", `${key} analogue channel ${index}`);
-      return input;
-    });
-    const send = document.createElement("button");
-    send.textContent = "Send analogue";
-    send.onclick = () => {
-      const updates = {};
-      inputs.forEach((input, index) => {
-        const text = input.value.trim();
-        if (text === "") return;
-        const parsed = Number(text);
-        if (Number.isFinite(parsed)) updates[index] = parsed;
-      });
-      if (Object.keys(updates).length) {
-        setEquipment(key, { analogue_out: updates });
-      }
-    };
-    host.replaceChildren(
-      labeled("Analogue out", document.createTextNode("")),
-      ...inputs.map((input, index) => labeled(`ch ${index}`, input)),
-      send
-    );
-    host.dataset.count = String(list.length);
-    widgets.analogueInputs = inputs;
-    return;
-  }
-  widgets.analogueInputs.forEach((input, index) => {
-    if (document.activeElement !== input) input.value = String(list[index]);
-  });
 }
 
 function updateStcsCard(card, entry) {
   const stcs = entry.state || {};
-  const cabMatch = /^obs_stcs_atp_(?:duo|solo)_(\d+)$/.exec(entry.key);
+  const cabMatch = /^(?:obs_stcs_atp_(?:duo|solo)|pusu_atp)_(\d+)$/.exec(entry.key);
   const cabLabel = cabMatch ? `Cab ${cabMatch[1]}` : "Cab —";
   const commandAt =
     typeof stcs.last_command_time === "number"
@@ -1289,7 +1244,6 @@ function updateStcsCard(card, entry) {
     card.widgets.raw,
     `${cabLabel} · last ATP command: ${stcs.last_command ?? "—"}${commandAt} · train-out signal: ${stcs.train_out_signal || "—"}`
   );
-  syncAnalogueEditor(card.widgets, entry.key, stcs.analogue_out);
 
   const setBlocked = (name, blocked) =>
     setEquipment(entry.key, blocked ? { block: [name] } : { unblock: [name] });
@@ -1323,9 +1277,6 @@ function renderMessage() {
   if (state.error) {
     el.classList.add("error");
     setLiveText(el, `Rejected: ${state.error}`);
-  } else if (state.notice) {
-    el.classList.add("ok");
-    setLiveText(el, "ok");
   } else {
     setLiveText(el, "");
   }
@@ -1519,9 +1470,9 @@ function buildSessionCard(session) {
   const stats = document.createElement("div");
   stats.className = "session-stats";
   const cells = {};
+  // Totals stay hidden by design: the endpoint keeps publishing counters
+  // purely so rates can be derived between polls (web-api.md).
   for (const [name, label] of [
-    ["rx", "Received"],
-    ["tx", "Sent"],
     ["rxRate", "Receive rate"],
     ["txRate", "Send rate"],
     ["rxAt", "Last in"],
@@ -1609,8 +1560,6 @@ function renderObsStatus(data) {
     w.chip.className = `ws-status ${session.state === "READY" ? "live" : "disconnected"}`;
     w.chip.textContent = session.state.toLowerCase();
     w.uptime.textContent = `up ${fmtUptime(session.connected_at, now)} · opened ${formatWallClock(session.connected_at)}`;
-    w.rx.textContent = String(session.received_count);
-    w.tx.textContent = String(session.sent_count);
     const prev = state.obs.samples[card.dataset.key];
     const dt = prev ? now - prev.t : 0;
     w.rxRate.textContent =
@@ -1697,7 +1646,6 @@ async function sendBtmPayload(key, payload) {
     data = hexToBase64(payload);
   } catch (error) {
     state.error = error.message;
-    state.notice = null;
     renderMessage();
     return;
   }
@@ -1713,7 +1661,6 @@ async function sendBtmStructuredInput(key, value) {
     }
   } catch (error) {
     state.error = `Invalid telegram JSON: ${error.message}`;
-    state.notice = null;
     renderMessage();
     return;
   }

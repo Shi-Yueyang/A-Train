@@ -1,13 +1,13 @@
 """STCS ATP protection state and train-output feedback.
 
-The component maintains two protocol bit maps. Train-in bits are asserted
-verbatim by the ATP ``command`` string. The train-out map stores only what has
-been *asserted* into it (door, cab, driving-handle, and switch-box mirrors,
-operator panels, and settled blocks); ``derive`` declares STCS's own internal
-logic -- boolean operations over signals the component already holds -- and is
-evaluated as a pure fold over the store at read time, so mutation paths carry
-no recompute obligation.
-Duo and solo variants differ only by their tables.
+The component maintains two protocol bit maps as family ``SignalStore``s.
+Train-in bits are asserted verbatim by the ATP ``command`` string. The
+train-out store keeps only what has been *asserted* into it (door, cab,
+driving-handle, and switch-box mirrors, operator panels, and settled blocks);
+``derive`` declares STCS's own internal logic -- boolean operations over
+signals the component already holds -- and the store folds it at read time, so
+mutation paths carry no recompute obligation. Duo and solo variants differ
+only by their tables.
 
 A derived row is *blockable*: blocking settles its current derived value into
 the store (the one timing decision in the component) and takes it out of the
@@ -18,17 +18,11 @@ The train-in ``c2_authorized`` bit is mirrored to the cab's switch box as a
 live level every pass (that box input is an authorization *wire*, not a knob;
 manual writes to it hold only behind an
 ``obs_stcs_atp_duo_<cab> -> switch_box_<cab>`` cut).
-
-``analogue_out`` is a fixed-length numeric feedback array (configurable
-channel count, zero at startup); channels are written sparsely through the
-``analogue_out`` control and it ships on the OBS wire beside ``digital_out``
-(obs-api.md §3.1). ``simulation/reset`` re-zeroes it.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import ClassVar
 
 from ...controls import (
@@ -49,52 +43,20 @@ from ...facts import (
     HandlePosition,
     TractionCut,
 )
-from ...snapshots import SignalState, StcsAtpSnapshot
+from ...snapshots import StcsAtpSnapshot
 from ..base import (
     TARGET_TRAIN,
     CabStateObserver,
     EquipmentIntent,
 )
-from .base import ObsEquipment
-
-
-@dataclass(frozen=True)
-class Invert:
-    """Derived train-out signal: ``not`` one named signal of either map."""
-
-    source: str
-
-
-@dataclass(frozen=True)
-class Or:
-    """Derived train-out signal: ``any of`` the named signals."""
-
-    sources: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class Nand:
-    """Derived train-out signal: high unless all named signals are high."""
-
-    sources: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class SignalDefinition:
-    """One named boolean signal at a protocol-defined bit position.
-
-    ``derive`` declares the rule that derives this bit's value at read time;
-    rows without a rule are plain asserted signals the operator owns.
-    """
-
-    name: str
-    default: bool = False
-    derive: Invert | Or | Nand | None = None
-
-    @property
-    def blockable(self) -> bool:
-        return self.derive is not None
-
+from .base import (
+    Invert,
+    Nand,
+    ObsEquipment,
+    Or,
+    SignalDefinition,
+    SignalStore,
+)
 
 # Train-out signals the simulator derives from other state. Duo and solo
 # variants share these rows; a future variant declares its own derivations.
@@ -151,137 +113,54 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
     ATP_TO_TRAIN_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
     TRAIN_TO_ATP_SIGNALS: ClassVar[tuple[SignalDefinition, ...]]
 
-    def __init__(self, key: str, *, cab_id: int, analogue_channels: int = 0) -> None:
-        if isinstance(analogue_channels, bool) or not isinstance(analogue_channels, int):
-            raise ValueError("stcs_atp analogue_channels must be an integer")
-        if analogue_channels < 0:
-            raise ValueError("stcs_atp analogue_channels must not be negative")
+    def __init__(self, key: str, *, cab_id: int) -> None:
         super().__init__(key, cab_id=cab_id)
-        self._analogue_channels = analogue_channels
-        self._analogue_out: tuple[float, ...] = (0.0,) * analogue_channels
         self._last_command: str | None = None
         self._last_command_time: float | None = None
         self._handles: dict[int, tuple[str, str]] = {}
-        self._blocked: set[str] = set()
-        self._train_out_states = {
-            signal.name: signal.default for signal in self.TRAIN_TO_ATP_SIGNALS
-        }
-        self._train_in_states = {
-            signal.name: signal.default for signal in self.ATP_TO_TRAIN_SIGNALS
-        }
+        self._train_in = SignalStore(self.ATP_TO_TRAIN_SIGNALS, name="stcs_atp")
+        self._train_out = SignalStore(
+            self.TRAIN_TO_ATP_SIGNALS, resolve=self._resolve_bit, name="stcs_atp"
+        )
+
+    def _resolve_bit(self, name: str, view: Mapping[str, bool]) -> bool:
+        # The family owns the algebra and the fold; STCS only supplies name
+        # precedence: train-in bits first, then the folded train-out store.
+        if name in self._train_in:
+            return self._train_in.get(name)
+        return view.get(name, False)
 
     def apply_control(self, control: StcsAtpControl, *, received_at: float | None = None) -> None:
         if not isinstance(control, StcsAtpControl):
             raise ValueError("stcs_atp control is invalid")
         self._validate_signal_updates(control)
         if control.block is not None or control.unblock is not None:
-            self._apply_blocks(control.block, control.unblock)
+            self._train_out.apply_blocks(control.block, control.unblock)
         if control.command is not None:
-            if (
-                not isinstance(control.command, str)
-                or not control.command
-                or any(bit not in "01" for bit in control.command)
-            ):
-                raise ValueError("stcs_atp command must be a non-empty string of '0' and '1'")
             self._last_command = control.command
             self._last_command_time = received_at
-            for signal, bit in zip(self.ATP_TO_TRAIN_SIGNALS, control.command):
-                self._train_in_states[signal.name] = bit == "1"
+            self._train_in.apply_bits(control.command, "command")
         if control.train_out_signal is not None:
-            bits = control.train_out_signal
-            if not isinstance(bits, str) or not bits or any(bit not in "01" for bit in bits):
-                raise ValueError(
-                    "stcs_atp train_out_signal must be a non-empty string of '0' and '1'"
-                )
-            for signal, bit in zip(self.TRAIN_TO_ATP_SIGNALS, bits):
-                self._train_out_states[signal.name] = bit == "1"
+            self._train_out.apply_bits(control.train_out_signal, "train_out_signal")
         if control.train_in_signals is not None:
-            self._train_in_states.update(control.train_in_signals)
+            self._train_in.apply_named(control.train_in_signals, "train_in_signals")
         if control.train_out_signals is not None:
-            self._train_out_states.update(control.train_out_signals)
-        if control.analogue_out is not None:
-            self._apply_analogue_out(control.analogue_out)
-
-    def _apply_analogue_out(self, updates: dict[int, float]) -> None:
-        if not isinstance(updates, dict) or not updates:
-            raise ValueError("stcs_atp analogue_out must be a non-empty object")
-        values = list(self._analogue_out)
-        for index, value in updates.items():
-            if isinstance(index, bool) or not isinstance(index, int):
-                raise ValueError(
-                    f"stcs_atp analogue_out keys must be channel indices, got {index!r}"
-                )
-            if not 0 <= index < len(values):
-                raise ValueError(
-                    f"stcs_atp analogue_out channel index out of range: {index} "
-                    f"(instance has {len(values)} channels)"
-                )
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"stcs_atp analogue_out values must be numbers, got {value!r}")
-            if not math.isfinite(value):
-                raise ValueError(f"stcs_atp analogue_out values must be finite, got {value!r}")
-            values[index] = float(value)
-        self._analogue_out = tuple(values)
+            self._train_out.apply_named(control.train_out_signals, "train_out_signals")
 
     def _validate_signal_updates(self, control: StcsAtpControl) -> None:
+        # Named-map validation runs up front for all paths so a rejected
+        # request never leaves the stores partially updated; derived
+        # train-out rows may only be asserted while (about to be) blocked.
         if control.train_in_signals is not None:
-            self._validate_signal_map(
-                control.train_in_signals,
-                self.ATP_TO_TRAIN_SIGNALS,
-                "train_in_signals",
-            )
+            self._train_in.validate_named(control.train_in_signals, "train_in_signals")
         if control.train_out_signals is not None:
-            definitions = {signal.name: signal for signal in self.TRAIN_TO_ATP_SIGNALS}
-            self._validate_signal_map(
-                control.train_out_signals,
-                self.TRAIN_TO_ATP_SIGNALS,
-                "train_out_signals",
+            blocked_after = self._train_out.blocked_after(control.block, control.unblock)
+            self._train_out.validate_named(
+                control.train_out_signals, "train_out_signals", blocked_after=blocked_after
             )
-            blocked_after = (self._blocked | set(control.block or ())) - set(control.unblock or ())
-            for name in control.train_out_signals:
-                if definitions[name].blockable and name not in blocked_after:
-                    raise ValueError(
-                        f"derived stcs_atp signal must be blocked before manual update: {name}"
-                    )
-
-    @staticmethod
-    def _validate_signal_map(
-        updates: dict[str, bool], definitions: tuple[SignalDefinition, ...], field: str
-    ) -> None:
-        if not isinstance(updates, dict) or not updates:
-            raise ValueError(f"stcs_atp {field} must be a non-empty object")
-        names = {signal.name for signal in definitions}
-        for name, value in updates.items():
-            if name not in names:
-                raise ValueError(f"unknown stcs_atp signal in {field}: {name}")
-            if not isinstance(value, bool):
-                raise ValueError(f"stcs_atp {field} values must be booleans")
-
-    def _apply_blocks(self, block: tuple[str, ...] | None, unblock: tuple[str, ...] | None) -> None:
-        block_names = tuple(block or ())
-        unblock_names = tuple(unblock or ())
-        for name in block_names + unblock_names:
-            if not self._train_out_definition(name).blockable:
-                raise ValueError(f"stcs_atp signal is not blockable: {name}")
-        if block_names:
-            settled = self._effective_train_out_states()
-            for name in block_names:
-                # Only a newly blocked row settles: re-blocking keeps an
-                # already-frozen (possibly manual) value untouched.
-                if name not in self._blocked:
-                    self._train_out_states[name] = settled[name]
-        self._blocked.update(block_names)
-        self._blocked.difference_update(unblock_names)
-
-    def _train_out_definition(self, name: str) -> SignalDefinition:
-        for definition in self.TRAIN_TO_ATP_SIGNALS:
-            if definition.name == name:
-                return definition
-        raise ValueError(f"unknown stcs_atp signal: {name}")
 
     def _set_train_out_state(self, name: str, value: bool) -> None:
-        if name in self._train_out_states:
-            self._train_out_states[name] = value
+        self._train_out.set_if_known(name, value)
 
     def observe_cab_state(self, state: CabStateControl) -> None:
         if state.cab_id != self._cab_id:
@@ -341,36 +220,10 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
         self._set_train_out_state("c2_control_state_2_1", fact.cbtc_pair)
         self._set_train_out_state("c2_control_state_2_2", fact.cbtc_pair)
 
-    def _effective_train_out_states(self) -> dict[str, bool]:
-        """The train-out map as seen by every reader.
-
-        The store keeps asserted values; unblocked derived rows are folded
-        over it in table (declaration) order, so a rule may reference an
-        earlier output row as well as any train-in bit. Pure: derives on
-        read, mutates nothing.
-        """
-        out = dict(self._train_out_states)
-        for definition in self.TRAIN_TO_ATP_SIGNALS:
-            if definition.derive is not None and definition.name not in self._blocked:
-                out[definition.name] = self._evaluate(definition.derive, out)
-        return out
-
-    def _evaluate(self, rule: Invert | Or | Nand, out: dict[str, bool]) -> bool:
-        if isinstance(rule, Invert):
-            return not self._bit(rule.source, out)
-        if isinstance(rule, Nand):
-            return not all(self._bit(source, out) for source in rule.sources)
-        return any(self._bit(source, out) for source in rule.sources)
-
-    def _bit(self, name: str, out: dict[str, bool]) -> bool:
-        if name in self._train_in_states:
-            return self._train_in_states[name]
-        return out.get(name, False)
-
     def emit_intents(self) -> tuple[EquipmentIntent, ...]:
         intents: list[EquipmentIntent] = []
 
-        if self._train_in_states.get("cut_off_traction", False) is True:
+        if self._train_in.get("cut_off_traction") is True:
             intents.extend(
                 (
                     EquipmentIntent(
@@ -385,7 +238,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                     ),
                 )
             )
-            if self._train_in_states.get("emergency_brake_1", False) is False:
+            if self._train_in.get("emergency_brake_1") is False:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
@@ -393,7 +246,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                         payload=DriverControl(brake=0.7),
                     )
                 )
-            if self._train_in_states.get("emergency_brake_2", False) is False:
+            if self._train_in.get("emergency_brake_2") is False:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
@@ -401,7 +254,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                         payload=DriverControl(brake=0.7),
                     )
                 )
-            if self._train_in_states.get("maximum_service_brake_7", False) is False:
+            if self._train_in.get("maximum_service_brake_7") is False:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
@@ -409,7 +262,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                         payload=DriverControl(brake=0.7),
                     )
                 )
-            if self._train_in_states.get("service_brake_4", False) is True:
+            if self._train_in.get("service_brake_4") is True:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
@@ -417,7 +270,7 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
                         payload=DriverControl(brake=0.4),
                     )
                 )
-            if self._train_in_states.get("service_brake_1", False) is True:
+            if self._train_in.get("service_brake_1") is True:
                 intents.append(
                     EquipmentIntent(
                         source=self._key,
@@ -429,14 +282,14 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
         # authorization output — mirror the live level every pass (asserting
         # only while high made the drop at a level-transfer latch invisible to
         # the box; see the CBTC-cannot-become-exclusively-authorized deadlock).
-        if "c2_authorized" in self._train_in_states:
+        if "c2_authorized" in self._train_in:
             intents.append(
                 EquipmentIntent(
                     source=self._key,
                     target=TOPIC_ATP_C2_AUTHORIZATION,
                     payload=AtpC2Authorization(
                         cab_id=self._cab_id,
-                        authorized=self._train_in_states["c2_authorized"],
+                        authorized=self._train_in.get("c2_authorized"),
                     ),
                 )
             )
@@ -451,47 +304,28 @@ class StcsAtpBase(ObsEquipment[StcsAtpControl], CabStateObserver):
 
     @property
     def train_in_states(self) -> dict[str, bool]:
-        return self._train_in_states.copy()
+        return dict(self._train_in.values)
 
     @property
     def train_out_states(self) -> dict[str, bool]:
-        return self._effective_train_out_states()
+        return self._train_out.effective()
 
     def read_state(self) -> StcsAtpSnapshot:
-        effective = self._effective_train_out_states()
-        train_out = tuple(
-            SignalState(
-                name=definition.name,
-                value=effective[definition.name],
-                blockable=definition.blockable,
-                blocked=definition.name in self._blocked,
-            )
-            for definition in self.TRAIN_TO_ATP_SIGNALS
-        )
+        effective = self._train_out.effective()
         return StcsAtpSnapshot(
             last_command=self._last_command,
             last_command_time=self._last_command_time,
-            train_out_signal="".join("1" if signal.value else "0" for signal in train_out),
-            analogue_out=self._analogue_out,
-            train_in_states=tuple(
-                SignalState(name=name, value=self._train_in_states[name])
-                for name in (signal.name for signal in self.ATP_TO_TRAIN_SIGNALS)
-            ),
-            train_out_states=train_out,
+            train_out_signal=self._train_out.pack(effective),
+            train_in_states=self._train_in.rows(),
+            train_out_states=self._train_out.rows(effective),
         )
 
     def reset(self) -> None:
         self._last_command = None
         self._last_command_time = None
-        self._analogue_out = (0.0,) * self._analogue_channels
         self._handles.clear()
-        self._blocked.clear()
-        self._train_in_states = {
-            signal.name: signal.default for signal in self.ATP_TO_TRAIN_SIGNALS
-        }
-        self._train_out_states = {
-            signal.name: signal.default for signal in self.TRAIN_TO_ATP_SIGNALS
-        }
+        self._train_in.reset()
+        self._train_out.reset()
 
 
 class StcsAtpDuo(StcsAtpBase):

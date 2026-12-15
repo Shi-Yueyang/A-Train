@@ -23,7 +23,7 @@ CUSTOM = TrainConfig(
         EquipmentConfig(
             "obs_stcs_atp_duo",
             "obs_stcs_atp_duo_10",
-            {"cab_id": 10, "analogue_channels": 3},
+            {"cab_id": 10},
         ),
         EquipmentConfig(
             "driving_system",
@@ -36,7 +36,9 @@ CUSTOM = TrainConfig(
 
 @pytest_asyncio.fixture
 async def configured_client(monkeypatch):
-    monkeypatch.setenv(TRAIN_CONFIG_ENV, encode_config(CUSTOM))
+    # Boot stopped so the drift-sensitive position/speed assertions stay
+    # deterministic despite the auto_run default.
+    monkeypatch.setenv(TRAIN_CONFIG_ENV, encode_config(CUSTOM, auto_run=False))
     async with running_app(use_environment_train_config=True) as client:
         yield client
 
@@ -58,7 +60,6 @@ async def test_environment_train_config_reaches_public_snapshot(configured_clien
     }
     stcs = next(entry for entry in train["equipment"] if entry["key"] == "obs_stcs_atp_duo_10")
     assert stcs["type"] == "obs_stcs_atp_duo"
-    assert stcs["state"]["analogue_out"] == [0.0, 0.0, 0.0]
 
     response = await configured_client.post(
         "/api/trains/CUSTOM001/commands", json={"cab_id": 10, "key": False}

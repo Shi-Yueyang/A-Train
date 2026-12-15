@@ -4,7 +4,7 @@ The whole startup configuration — including every former CLI option — lives
 in the single positional JSON file (``a-train train.json``) with a flat
 shape: ``train_id``, ``cabs``, ``physics``, and ``equipment`` at the top
 level, an optional ``obs_host`` string in ``host:port`` form (comma-separated
-for several listeners), an optional ``auto_run`` boolean that starts the
+for several listeners), an ``auto_run`` boolean (default true) that starts the
 core RUNNING in REALTIME instead of STOPPED, and the server options
 ``web_host``, ``reload``, and ``log_level``. The parsed train, listeners, and
 ``auto_run`` are handed to the server through the ``A_TRAIN_CONFIG``
@@ -262,12 +262,13 @@ def startup_config_from_data(
 
     A root without ``train_id`` yields ``train`` of ``None`` so the
     environment handoff can configure listeners alone. ``auto_run`` (default
-    ``False``) starts the simulation core RUNNING/REALTIME instead of STOPPED,
-    and re-enters RUNNING on every simulation reset.
+    ``True``) starts the simulation core RUNNING/REALTIME instead of STOPPED,
+    and re-enters RUNNING on every simulation reset; set ``"auto_run":
+    false`` to boot stopped.
     """
 
     root = _require_mapping(data, "startup config")
-    auto_run = root.get("auto_run", False)
+    auto_run = root.get("auto_run", True)
     if not isinstance(auto_run, bool):
         raise ConfigError(f"startup config.auto_run: must be a boolean, got {auto_run!r}")
     train = None if "train_id" not in root else train_config_from_data(root)
@@ -339,24 +340,27 @@ def train_config_to_data(config) -> dict[str, Any]:
 def config_to_data(
     train_config,
     atp_endpoints: Sequence[Mapping[str, Any]] = (),
-    auto_run: bool = False,
+    auto_run: bool = True,
 ) -> dict[str, Any]:
-    """Serialize parsed startup configuration into the file/env JSON shape."""
+    """Serialize parsed startup configuration into the file/env JSON shape.
+
+    ``auto_run`` is always emitted so an explicit ``false`` survives the
+    environment handoff against its default-``true`` decoding.
+    """
 
     data: dict[str, Any] = {}
     if train_config is not None:
         data.update(train_config_to_data(train_config))
     if atp_endpoints:
         data["obs_host"] = ",".join(f"{entry['host']}:{entry['port']}" for entry in atp_endpoints)
-    if auto_run:
-        data["auto_run"] = True
+    data["auto_run"] = bool(auto_run)
     return data
 
 
 def encode_config(
     train_config,
     atp_endpoints: Sequence[Mapping[str, Any]] = (),
-    auto_run: bool = False,
+    auto_run: bool = True,
 ) -> str:
     """Serialize validated startup configuration for the environment handoff."""
 

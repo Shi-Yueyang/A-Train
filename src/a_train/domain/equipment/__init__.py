@@ -14,23 +14,31 @@ from .btm import Btm
 from .door import Door
 from .driving_system import DrivingSystem
 from .loco_sig import LocoSig
-from .obs import ObsEquipment, SignalDefinition, StcsAtpBase, StcsAtpDuo, StcsAtpSolo
+from .obs import (
+    ObsEquipment,
+    PusuAtp,
+    SignalDefinition,
+    StcsAtpBase,
+    StcsAtpDuo,
+    StcsAtpSolo,
+)
 from .registry import (
+    ATP_COMMAND_TYPES,
     EQUIPMENT_CLASSES,
     EQUIPMENT_FACTORIES,
     OBS_TYPES,
-    STCS_ATP_TYPES,
 )
 from .switch_box import SwitchBox
 
 __all__ = [
+    "ATP_COMMAND_TYPES",
     "Btm",
     "CabStateObserver",
     "EQUIPMENT_CLASSES",
     "FACT_TOPICS",
     "KNOWN_TARGETS",
     "OBS_TYPES",
-    "STCS_ATP_TYPES",
+    "PusuAtp",
     "Door",
     "DrivingSystem",
     "EQUIPMENT_FACTORIES",

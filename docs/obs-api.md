@@ -130,8 +130,7 @@ control). All peers receive the same whole-train content.
     { "type": "btm", "cab": 1, "state": { "b64": null, "cnt": 0 } },
     { "type": "loco_sig", "cab": 1, "state": { "low_freq": "LU", "carry_freq": "2600" } },
     { "type": "obs_stcs_atp_duo", "cab": 1, "state": {
-        "digital_out": "110110000000000000000000000000",
-        "analogue_out": [0.0, 0.0]
+        "digital_out": "110110000000000000000000000000"
     } }
   ]
 }
@@ -187,27 +186,29 @@ through the REST equipment control endpoint (web-api.md).
 | State field | Type | Notes |
 | ----------- | ---- | ----- |
 | `digital_out` | string | Packed train-out feedback bits (§4.2). |
-| `analogue_out` | array of numbers | Analog feedback channels, fixed order per layout. |
-
-`analogue_out` length comes from the instance's `analogue_channels` train
-config parameter (default 0); zero at startup, written per channel through
-the REST equipment endpoint (`web-api.md`) and observable live on this wire.
 
 The named state maps (`train_in`, `train_out`, with `name`/`value`/
 `blockable`/`blocked` per entry), the last raw command, and its time are
 internal train state observable through the REST/WebSocket API
-(`web-api.md`); OBS receives only the packed `digital_out` line and the
-`analogue_out` array.
+(`web-api.md`); OBS receives only the packed `digital_out` line.
 
 #### STCS ATP Solo (`obs_stcs_atp_solo`) state fields
 
 | State field | Type | Notes |
 | ----------- | ---- | ----- |
 | `digital_out` | string | Packed train-out feedback bits (§4.2). |
-| `analogue_out` | array of numbers | Analog feedback channels, fixed order per layout. |
 
-Same as Duo: only the packed `digital_out` line and the `analogue_out`
-array are sent; the named state maps stay in the REST/WebSocket API.
+Same as Duo: only the packed `digital_out` line is sent; the named state
+maps stay in the REST/WebSocket API.
+
+#### Pusu ATP (`pusu_atp`) state fields
+
+| State field | Type | Notes |
+| ----------- | ---- | ----- |
+| `digital_out` | string | Packed train-out feedback bits (§4.2). |
+
+Same shape as the STCS variants: only the packed `digital_out` line ships;
+the named state maps and last raw command stay in the REST/WebSocket API.
 
 The train-in and train-out signal names and bit meanings are listed in §4.2.
 
@@ -253,7 +254,7 @@ Processing pipeline (manager → core):
    domain train identity from the core:
    - `drive` → `TrainControlCommand(train, TrainControl(cab, drive))`
    - `door` → two `EquipmentCommand` values targeting `left_door` and `right_door` with the same command
-   - `atp_signal` → one STCS ATP command targeting the named `cab`, containing the raw signal (§4.2)
+   - `atp_signal` → one ATP panel command (the cab's first fitted `obs_stcs_atp_*` or `pusu_atp` instance) targeting the named `cab`, containing the raw signal (§4.2)
       A message may carry several fields; each contributes its commands in the
       order listed above.
 3. Submit to `SimulationCore`'s command queue. Only `run_loop()` consumes the
@@ -285,6 +286,8 @@ equipment and control. All peers have equal authority (§3.3 of
 the left. A `1` activates the corresponding state and a `0` clears it.
 Positions omitted from a shorter string retain their current values. Reset
 clears train-in states. Bits beyond the selected equipment layout are ignored.
+The layout is the addressed cab's panel table — STCS Duo/Solo or Pusu (the
+per-panel bit tables below).
 
 Protection braking follows fail-safe wiring levels: the `emergency_brake_*`
 and `maximum_service_brake_7` lines command braking when low and the
@@ -398,6 +401,31 @@ standstill.
 | 20 | `door_state_1` | Left-door state; true while `left_door` is open. |
 | 21 | `door_state_2` | Right-door state; true while `right_door` is open. |
 
+##### Pusu train-in bits
+
+| Bit index | Train-in state | Meaning |
+| --------- | -------------- | ------- |
+| 0 | `emergency_brake` | Emergency brake assertion. |
+| 1 | `service_brake` | Service brake assertion. |
+| 2 | `cut_traction` | Traction-cut assertion; observed only, no train-facing logic yet. |
+| 3 | `hold_pressure_no` | Hold-pressure normally-open contact. |
+| 4 | `hold_pressure_nc` | Hold-pressure normally-closed contact. |
+| 5 | `reduce_pressure_no` | Reduce-pressure normally-open contact. |
+| 6 | `reduce_pressure_nc` | Reduce-pressure normally-closed contact. |
+| 7 | `neutral_section_pass` | Neutral-section (phase break) passing assertion. |
+
+##### Pusu train-out bits
+
+| Bit | Train-out state | Meaning |
+| ---: | --------------- | ------- |
+| 0 | `direction_handle_mutual` | Direction-handle zero position (mutual use, no direction committed); mirrors the cab's driving-system handle fact. |
+| 1 | `direction_handle_forward` | Forward direction handle state; mirrors the cab's driving-system handle fact. |
+| 2 | `direction_handle_backward` | Backward direction handle state; mirrors the cab's driving-system handle fact. |
+| 3 | `traction_handle_traction` | Traction handle state; mirrors the cab's driving-system handle fact. |
+| 4 | `traction_handle_brake` | Brake handle state; mirrors the cab's driving-system handle fact. |
+| 5 | `emergency_brake_feedback` | Derived: follows the `emergency_brake` input level; blockable. |
+| 6 | `service_brake_feedback` | Derived: follows the `service_brake` input level; blockable. |
+
 ### 4.3 error (inbound)
 
 OBS may report its own faults with the same envelope as §5:
@@ -446,8 +474,10 @@ request.
 
 ### 6.1 Configuring listeners
 
-Listeners are configured in the flat startup file given as the single CLI
-argument (`a-train train.json`), as the top-level `obs_host` string of
+Listeners are configured in the flat startup file given as the CLI argument
+(`a-train train.json`; when the argument is omitted, `train.json` or the
+first `train.*.json` in the current directory is auto-selected), as the
+top-level `obs_host` string of
 `host:port` addresses for A-Train to bind (`README.md` shows the usage;
 `config.py` defines validation):
 
@@ -515,6 +545,6 @@ OBS     ──> {"type":"cmd","cab":1,"door":"open","drive":0.5}
               (two commands: control, then equipment)
 OBS     ──> {"type":"cmd","cab":1,"atp_signal":"0001000"}
               (protection bits asserted; state lands in the core)
-simulator ──> {"type":"train_state",...,"equipments":[...,{"type":"obs_stcs_atp_duo","cab":1,"state":{"digital_out":"0110001111...","analogue_out":[0.0,0.0]}}]}
+simulator ──> {"type":"train_state",...,"equipments":[...,{"type":"obs_stcs_atp_duo","cab":1,"state":{"digital_out":"0110001111..."}}]}
 simulator ──> {"type":"error","code":"invalid_obs_command",...}  (on a bad request)
 ```

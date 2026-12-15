@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from ...domain.equipment import STCS_ATP_TYPES
+from ...domain.equipment import ATP_COMMAND_TYPES
 from ...domain.train import EquipmentControl, TrainControl
 from ...simulation.commands import EquipmentCommand, TrainControlCommand
 from .connection import AtpConnection
@@ -221,19 +221,19 @@ class AtpManager:
                     )
                 )
         if atp_signal is not None:
-            stcs_key = next(
-                (e.key for e in entries if e.cab_id == cab and e.type in STCS_ATP_TYPES),
+            panel_key = next(
+                (e.key for e in entries if e.cab_id == cab and e.type in ATP_COMMAND_TYPES),
                 None,
             )
-            if stcs_key is None:
+            if panel_key is None:
                 client.send_message(
-                    make_error("command_rejected", f"no STCS ATP instance for cab {cab}")
+                    make_error("command_rejected", f"no ATP panel instance for cab {cab}")
                 )
             else:
                 commands.append(
                     EquipmentCommand(
                         train_id=train_id,
-                        payload=EquipmentControl(key=stcs_key, params={"command": atp_signal}),
+                        payload=EquipmentControl(key=panel_key, params={"command": atp_signal}),
                     )
                 )
 

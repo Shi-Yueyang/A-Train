@@ -59,18 +59,33 @@ class StcsAtpControl:
     train-originated bits persist as asserted.
     ``block``/``unblock`` freeze or resume the simulator's derivation of the
     named derived train-out signals (all-or-nothing validation).
-    ``analogue_out`` is a sparse channel-index to value update of the
-    instance's numeric feedback array (indices beyond ``analogue_channels``
-    are rejected).
     """
 
-    command: str | None = None
+    command: str | None = field(default=None, metadata={"atp_command": True})
     train_out_signal: str | None = None
     train_in_signals: dict[str, bool] | None = None
     train_out_signals: dict[str, bool] | None = None
     block: tuple[str, ...] | None = None
     unblock: tuple[str, ...] | None = None
-    analogue_out: dict[int, float] | None = field(default=None, metadata={"keys": "int"})
+
+
+@dataclass(frozen=True)
+class PusuAtpControl:
+    """The operator-writable surface of one Pusu ATP instance.
+
+    The same raw-panel contract as STCS ATP (§3.5): ``command`` is the raw
+    ATP-to-train bit string asserting the panel inputs, ``train_out_signal``
+    a packed train-to-ATP assertion, the named maps sparse per-signal
+    updates (derived output rows only while blocked), and ``block``/
+    ``unblock`` freeze or resume the follow rules.
+    """
+
+    command: str | None = field(default=None, metadata={"atp_command": True})
+    train_out_signal: str | None = None
+    train_in_signals: dict[str, bool] | None = None
+    train_out_signals: dict[str, bool] | None = None
+    block: tuple[str, ...] | None = None
+    unblock: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +143,7 @@ EquipmentControl = (
     | BtmControl
     | LocoSigControl
     | StcsAtpControl
+    | PusuAtpControl
     | DrivingSystemControl
     | SwitchBoxControl
 )

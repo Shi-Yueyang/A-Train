@@ -79,12 +79,9 @@ def _obs_equipment_entry(entry: Any) -> dict[str, Any]:
     elif entry.type == "loco_sig":
         wire_state = {"low_freq": state["low_frequency"], "carry_freq": state["carry_frequency"]}
     else:
-        # STCS ATP ships only the feedback lines to OBS; the raw command and
-        # named state maps stay in REST/WebSocket (obs-api.md §3.1).
-        wire_state = {
-            "digital_out": state["train_out_signal"],
-            "analogue_out": list(state["analogue_out"]),
-        }
+        # STCS ATP ships only the packed digital-out line to OBS; the raw
+        # command and named state maps stay in REST/WebSocket (obs-api.md §3.1).
+        wire_state = {"digital_out": state["train_out_signal"]}
     return {"type": entry.type, "cab": entry.cab_id, "state": wire_state}
 
 
