@@ -1,137 +1,88 @@
 # A-Train Simulator
 
-A-Train is a deterministic, headless single-train simulator written in Python. It owns
-the simulated physical world, advances it on a fixed-step clock driven by a
-single `SimulationCore` event loop, and communicates with external ATP
-(Automatic Train Protection) processes over TCP using a text-based NDJSON
-protocol. A thin browser client connects to a FastAPI REST/WebSocket API to
-display live state and submit commands; the UI contains no simulation logic.
-Manual stepping runs deterministically, so results do not depend on wall-clock
-timing.
+Deterministic, headless, single-train simulator: fixed-step `SimulationCore`,
+FastAPI REST/WebSocket server with a thin browser demo client, and a
+TCP/NDJSON OBS (ATP) peer protocol. Manual stepping is wall-clock independent.
 
 ## Setup
 
-Requires Python 3.10+.
-
-With [uv](https://docs.astral.sh/uv/):
-
 ```bash
 uv venv
-uv pip install -e '.[dev]'
+uv sync --extra dev
 ```
-
-Without uv, using the standard library `venv` and `pip`:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e '.[dev]'
+python -m venv .venv && .venv\Scripts\activate   # Windows (source .venv/bin/activate elsewhere)
+pip install -e ".[dev]"
 ```
-
-Run subsequent commands (`python -m a_train ...`, `pytest`, `ruff`, ...) inside
-the activated virtual environment.
 
 ## Run
 
-The app takes one argument: the startup JSON file. All options — HTTP bind,
-log level, reload, OBS listener, and the train itself — live inside it.
-
 ```bash
-python -m a_train train.json
+uv run a-train train.json
 ```
 
-Set `"log_level": "DEBUG"` in the file to show debug records, including BTM
-API payload logs. With the example config's `"web_host": "127.0.0.1:8101"`,
-open http://127.0.0.1:8101/ for the browser demo.
+```bash
+uv run a-train
+```
+
+No argument auto-discovers `train.json`, else the first `train.*.json`, in the
+current directory. The one startup file carries the train, equipment, OBS
+listeners, and server options — schema in [docs/configuration.md](docs/configuration.md).
+
+## Use
 
 ```bash
 curl http://127.0.0.1:8101/api/status
 ```
 
-## OBS
+Browser demo (per the config's `web_host`): <http://127.0.0.1:8101/>.
+OBS peers connect to the `obs_host` addresses; every peer receives the
+whole-train broadcast and may command any cab ([docs/obs-api.md](docs/obs-api.md)).
 
-The simulator hosts one configured train and listens for external OBS peers
-on the address or addresses in the `obs_host` string of the startup file (see
-below). OBS connects to A-Train. Connections carry no cab binding: every
-connected peer receives the identical whole-train `TRAIN_STATE` broadcast, and
-every peer may command any cab by putting `cab` in its `"cmd"` messages.
-
-See [docs/obs-api.md](docs/obs-api.md) for the NDJSON protocol.
-
-## Train configuration
-
-Define the train, its equipment, its OBS listener, and the server options
-declaratively in the single startup JSON file:
+## Check
 
 ```bash
-python -m a_train train.json
+uv run --extra dev pytest
+uv run --extra dev ruff check .
+uv run --extra dev ruff format --check .
 ```
 
-The file is flat: train fields (`train_id`, `cabs`, `physics`, `equipment`),
-the optional `obs_host` `host:port` string, and the server options
-`web_host` (default `"127.0.0.1:8000"`), `reload` (default `false`), and
-`log_level` (`DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL`, default `INFO`). For
-example:
+## Package as a Windows .exe
 
-```json
-{
-	"train_id": "TRAIN001",
-	"cabs": [
-		{"cab_id": 1, "facing": "forward", "active": true, "key_inserted": true},
-		{"cab_id": 2, "facing": "backward", "active": false}
-	],
-	"physics": {
-		"max_traction_accel": 1.5,
-		"max_decel": 2.0,
-		"initial_position": 0.0,
-		"initial_speed": 0.0
-	},
-	"equipment": [
-		{"type": "door", "params": {"side": "left"}},
-		{"type": "door", "params": {"side": "right"}},
-		{"type": "btm", "cab_id": 1},
-		{"type": "obs_stcs_atp_duo", "cab_id": 1},
-		{"type": "switch_box", "cab_id": 1}
-	],
-	"obs_host": "127.0.0.1:8102",
-	"web_host": "127.0.0.1:8101",
-	"log_level": "INFO"
-}
-```
-
-Cab entries may set `key_inserted` to `true` to start with the key inserted;
-omitted values default to `false`. Reset restores each cab's configured key
-state. Equipment keys are generated internally as unique REST addresses; cab-scoped
-equipment must be unique by `(type, cab_id)`, which is also how OBS wire
-messages address instances. The switch box owns its authorization states;
-CBTC switch logic connects over the same HTTP server at `/ws/cbtc`. The
-supported equipment types are `door`, `btm`, `driving_system`,
-`obs_stcs_atp_duo`, `obs_stcs_atp_solo`, `pusu_atp`, and `switch_box`. A `driving_system`
-selects its speed-planning control law at runtime through `control_mode`
-(`manual` or a registered law name, currently `hold_speed` or
-`stopping_envelope`).
-Each equipment entry may include `"enabled": false` to leave that equipment
-out of the installed train;
-omitted `enabled` values default to `true`. Equipment configuration is
-validated before the server starts. The optional `obs_host` is one or more
-comma-separated `host:port` addresses for A-Train to bind (e.g.
-`"127.0.0.1:8101,127.0.0.1:8102"`); OBS clients connect to those addresses.
-Peers are not bound to cabs. A missing or empty `obs_host` starts without an
-OBS listener.
-
-## Checks
+PyInstaller onedir (folder layout — fast startup, no per-launch unpack;
+`web/` is bundled and resolved from `_MEIPASS` when frozen):
 
 ```bash
-pytest
-ruff check .
-ruff format --check .
+uv run --extra build pyinstaller --noconfirm --clean --onedir --name a-train --icon assets/a_train.ico --add-data "web;web" --collect-all uvicorn packaging/entry.py
 ```
 
-See [docs/web-api.md](docs/web-api.md) for REST/WebSocket details,
-[docs/architectural.md](docs/architectural.md) for the design, and
-[docs/btm-telegram.md](docs/btm-telegram.md) for the JSON BTM telegram encoder (CTCS frame)
-(`POST /api/trains/{id}/equipment/btm_1/control` with a `telegram` param).
-[docs/ashley.md](docs/ashley.md) is the superseded process-supervisor
-design; [docs/supervision.md](docs/supervision.md) is the current decision:
-native OS supervisors plus a thin cross-host control/monitoring shim (not
-implemented).
+PyInstaller nests output in `dist/a-train/`; flatten it so the exe sits in
+`dist/` next to `_internal/` (the exe only needs `_internal` beside it):
+
+```powershell
+move dist\a-train\* dist; remove dist\a-train -Recurse
+```
+
+Deploy and run anywhere without Python:
+
+```powershell
+xcopy /E /I dist D:\tools\a-train
+copy train.pusu.json D:\tools\a-train\train.json
+cd D:\tools\a-train; .\a-train.exe
+```
+
+The exe picks up `train.json` from its working directory (same discovery
+rules), ignores `reload`, and needs a rebuild after backend changes. Ship the
+whole folder. `build/` and `dist/` are gitignored.
+
+## Docs
+
+| File | Topic |
+| ---- | ----- |
+| [docs/configuration.md](docs/configuration.md) | Startup config file schema |
+| [docs/web-api.md](docs/web-api.md) | REST / WebSocket contract |
+| [docs/obs-api.md](docs/obs-api.md) | OBS TCP/NDJSON protocol |
+| [docs/architectural.md](docs/architectural.md) | Layer design and boundaries |
+| [docs/btm-telegram.md](docs/btm-telegram.md) | JSON BTM telegram encoder |
+| [docs/supervision.md](docs/supervision.md) | Process supervision decision |
